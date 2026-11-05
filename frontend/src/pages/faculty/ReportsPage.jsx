@@ -1,0 +1,615 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { achievementService } from '../../services/achievementService';
+import { reportService } from '../../services/reportService';
+import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
+import { StatusChip } from '../../components/common/StatusChip';
+import { DataTable } from '../../components/tables/DataTable';
+import { INITIAL_DEPARTMENTS, INITIAL_CATEGORIES } from '../../data/mockData';
+import {
+  FileSpreadsheet,
+  Download,
+  Filter,
+  History,
+  FileText,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Layers,
+  X,
+  Users,
+} from 'lucide-react';
+
+export const ReportsPage = () => {
+  const { user } = useAuth();
+  const { success, error: toastError } = useToast();
+
+  const [achievements, setAchievements] = useState([]);
+  const [reportLogs, setReportLogs] = useState([]);
+
+  // Report filters
+  const [category, setCategory] = useState('All');
+  const [department, setDepartment] = useState('All');
+  const [level, setLevel] = useState('All');
+  const [status, setStatus] = useState('Verified');
+  const [year, setYear] = useState('All');
+  const [type, setType] = useState('All'); // 'All' | 'Individual' | 'Team'
+  const [studentName, setStudentName] = useState('');
+  const [usn, setUsn] = useState('');
+  const [format, setFormat] = useState('PDF'); // 'PDF' | 'Excel'
+
+  const loadData = () => {
+    setAchievements(achievementService.getAchievements());
+    setReportLogs(reportService.getReportLogs());
+  };
+
+  useEffect(() => {
+    loadData();
+    window.addEventListener('vault_storage_update', loadData);
+    return () => window.removeEventListener('vault_storage_update', loadData);
+  }, []);
+
+  // Filtered dataset for report
+  const filteredData = useMemo(() => {
+    return achievements.filter((a) => {
+      const matchCat = category === 'All' || a.category === category;
+      const matchDept = department === 'All' || a.student_dept === department;
+      const matchLevel = level === 'All' || a.level === level;
+      const matchStatus = status === 'All' || a.status === status;
+      const matchYear = year === 'All' || (a.achievement_date && a.achievement_date.startsWith(year));
+      const matchType = type === 'All' || (a.type || 'Individual') === type;
+
+      const members = Array.isArray(a.members) && a.members.length > 0
+        ? a.members
+        : [{ name: a.student_name, usn: a.student_usn }];
+
+      const qName = studentName.trim().toLowerCase();
+      const matchName = !qName ||
+        members.some((m) => m.name && m.name.toLowerCase().includes(qName)) ||
+        (a.student_name && a.student_name.toLowerCase().includes(qName)) ||
+        (a.team_name && a.team_name.toLowerCase().includes(qName));
+
+      const qUsn = usn.trim().toLowerCase();
+      const matchUsn = !qUsn ||
+        members.some((m) => {
+          const uVal = m.usn || m.usn_or_emp_id || '';
+          return uVal.toLowerCase().includes(qUsn);
+        }) ||
+        (a.student_usn && a.student_usn.toLowerCase().includes(qUsn));
+
+      return matchCat && matchDept && matchLevel && matchStatus && matchYear && matchType && matchName && matchUsn;
+    });
+  }, [achievements, category, department, level, status, year, type, studentName, usn]);
+
+  const displayedLogs = useMemo(() => {
+    if (user?.role === 'HOD') {
+      return reportLogs.filter((log) => log.generated_by === user?.user_id);
+    }
+    return reportLogs;
+  }, [reportLogs, user]);
+
+  const hasActiveFilters = Boolean(
+    department !== 'All' ||
+    category !== 'All' ||
+    level !== 'All' ||
+    status !== 'All' ||
+    year !== 'All' ||
+    type !== 'All' ||
+    studentName.trim() ||
+    usn.trim()
+  );
+
+  const handleClearAllFilters = () => {
+    setCategory('All');
+    setDepartment('All');
+    setLevel('All');
+    setStatus('All');
+    setYear('All');
+    setType('All');
+    setStudentName('');
+    setUsn('');
+  };
+
+  const handleGenerateAndDownload = () => {
+    if (filteredData.length === 0) {
+      toastError('No records match the selected report criteria.');
+      return;
+    }
+
+    const deptDisplay = department === 'All' ? 'All Departments' : department;
+    const reportTitle = `SMVITM - Student Achievement Report (${deptDisplay})`;
+    const filename = `SMVITM_Student_Achievement_Report_${category}_${status}`;
+
+    if (format === 'Excel') {
+      exportToExcel(filteredData, filename, deptDisplay);
+    } else {
+      exportToPdf(filteredData, filename, reportTitle, deptDisplay);
+    }
+
+    // Log the report in browser audit history
+    reportService.logReport(
+      {
+        filters: {
+          category,
+          department,
+          level,
+          status,
+          year,
+          type,
+          studentName: studentName.trim(),
+          usn: usn.trim(),
+        },
+        format,
+        record_count: filteredData.length,
+      },
+      user
+    );
+
+    success(`Generated and downloaded ${format} report (${filteredData.length} records).`);
+    loadData();
+  };
+
+  const columns = [
+    {
+      header: 'Type',
+      key: 'type',
+      sortable: true,
+      render: (row) => {
+        const isTeam = row.type === 'Team';
+        return (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+              isTeam
+                ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {isTeam ? (row.team_name ? `Team (${row.team_name})` : 'Team') : 'Individual'}
+          </span>
+        );
+      },
+    },
+    {
+      header: 'Student(s)',
+      key: 'student_name',
+      sortable: true,
+      render: (row) => {
+        const members = Array.isArray(row.members) && row.members.length > 0
+          ? row.members
+          : [{ name: row.student_name, usn: row.student_usn }];
+        return (
+          <div className="max-w-xs">
+            <span className="font-bold text-slate-900 block leading-tight">
+              {members.map((m) => m.name).join(', ')}
+            </span>
+            {row.type === 'Team' && row.team_name && (
+              <span className="text-[10px] text-purple-700 font-semibold block mt-0.5">
+                {row.team_name}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      header: 'USN(s)',
+      key: 'student_usn',
+      sortable: true,
+      render: (row) => {
+        const members = Array.isArray(row.members) && row.members.length > 0
+          ? row.members
+          : [{ name: row.student_name, usn: row.student_usn }];
+        const usns = members.map((m) => m.usn || m.usn_or_emp_id).filter(Boolean).join(', ');
+        return (
+          <span className="text-[11px] font-mono text-slate-600 block max-w-xs break-words">
+            {usns || row.student_usn}
+          </span>
+        );
+      },
+    },
+    {
+      header: 'Department',
+      key: 'student_dept',
+      sortable: true,
+      render: (row) => <span className="text-slate-600 text-[11px]">{row.student_dept}</span>,
+    },
+    {
+      header: 'Achievement Title',
+      key: 'title',
+      sortable: true,
+      render: (row) => <span className="font-semibold text-slate-800 line-clamp-2">{row.title}</span>,
+    },
+    {
+      header: 'Category',
+      key: 'category',
+      sortable: true,
+      render: (row) => <span className="text-slate-600 font-medium">{row.category}</span>,
+    },
+    {
+      header: 'Level',
+      key: 'level',
+      sortable: true,
+      render: (row) => <span className="text-slate-600 font-medium">{row.level}</span>,
+    },
+    {
+      header: 'Position',
+      key: 'position',
+      sortable: true,
+      render: (row) => <span className="font-medium text-maroon-700">{row.position}</span>,
+    },
+    {
+      header: 'Date',
+      key: 'achievement_date',
+      sortable: true,
+      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date}</span>,
+    },
+    {
+      header: 'Status',
+      key: 'status',
+      sortable: true,
+      render: (row) => <StatusChip status={row.status} size="sm" />,
+    },
+  ];
+
+  return (
+    <div className="space-y-8 animate-fadeIn">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <h2 className="text-2xl font-black text-slate-900 tracking-tight font-display">
+            Reports &amp; Accreditation Generator
+          </h2>
+          <p className="text-xs text-slate-500">
+            Generate and download institutional data exports for NAAC, NBA, and departmental audits
+          </p>
+        </div>
+      </div>
+
+      {/* Report Configuration Card */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 shadow-card space-y-6">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-100 text-sm font-bold text-slate-900 font-display">
+          <Filter className="w-4 h-4 text-maroon-700" />
+          <span>Report Criteria &amp; Target Format</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Department */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Department
+            </label>
+            <select
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Departments</option>
+              {INITIAL_DEPARTMENTS.map((d) => (
+                <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Category */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Achievement Category
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Categories</option>
+              {INITIAL_CATEGORIES.map((c) => (
+                <option key={c.category_id} value={c.category_name}>{c.category_name}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Level */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Event Level
+            </label>
+            <select
+              value={level}
+              onChange={(e) => setLevel(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Levels</option>
+              <option value="College">College</option>
+              <option value="State">State</option>
+              <option value="National">National</option>
+              <option value="International">International</option>
+            </select>
+          </div>
+
+          {/* Status */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Verification Status
+            </label>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Verified">Verified Only (Accreditation Ready)</option>
+              <option value="Pending">Pending Only</option>
+              <option value="Rejected">Rejected Only</option>
+            </select>
+          </div>
+
+          {/* Academic Year */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Event Year
+            </label>
+            <select
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Years</option>
+              <option value="2025">2025</option>
+              <option value="2024">2024</option>
+              <option value="2023">2023</option>
+            </select>
+          </div>
+
+          {/* Participation Type */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Participation Type
+            </label>
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Types</option>
+              <option value="Individual">Individual</option>
+              <option value="Team">Team</option>
+            </select>
+          </div>
+
+          {/* Student Name */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Student Name
+            </label>
+            <input
+              type="text"
+              value={studentName}
+              onChange={(e) => setStudentName(e.target.value)}
+              placeholder="Filter by student or team member name..."
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            />
+          </div>
+
+          {/* USN */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              USN
+            </label>
+            <input
+              type="text"
+              value={usn}
+              onChange={(e) => setUsn(e.target.value)}
+              placeholder="Filter by USN (matches any member)..."
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden font-mono"
+            />
+          </div>
+
+          {/* Format selection */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Export Document Format
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setFormat('PDF')}
+                className={`flex-1 py-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 ${
+                  format === 'PDF'
+                    ? 'border-maroon-700 bg-maroon-50 text-maroon-700 shadow-xs'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span>PDF Document</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('Excel')}
+                className={`flex-1 py-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 ${
+                  format === 'Excel'
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-800 shadow-xs'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Excel Spreadsheet</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Generate CTA Bar */}
+        <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="text-xs text-slate-600">
+            Matching records for export:{' '}
+            <strong className="text-maroon-700 text-sm font-extrabold">{filteredData.length}</strong> items
+          </div>
+
+          <button
+            type="button"
+            onClick={handleGenerateAndDownload}
+            disabled={filteredData.length === 0}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-md transition disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Generate &amp; Download {format}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Data Preview Table with Pagination, Sorting & Active Chips */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900 font-display">
+            Filtered Report Records ({filteredData.length})
+          </h3>
+          <span className="text-xs text-slate-400">Sort columns or navigate pages</span>
+        </div>
+
+        {/* Active Filter Chips */}
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-2xl animate-fadeIn">
+            <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
+              <Filter className="w-3.5 h-3.5 text-maroon-700" />
+              Active Filters:
+            </span>
+            {department !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Dept: {department}
+                <button type="button" onClick={() => setDepartment('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {category !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Category: {category}
+                <button type="button" onClick={() => setCategory('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {level !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Level: {level}
+                <button type="button" onClick={() => setLevel('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {status !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Status: {status}
+                <button type="button" onClick={() => setStatus('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {year !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Year: {year}
+                <button type="button" onClick={() => setYear('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {type !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Type: {type}
+                <button type="button" onClick={() => setType('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {studentName.trim() && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                Name: "{studentName.trim()}"
+                <button type="button" onClick={() => setStudentName('')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {usn.trim() && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
+                USN: "{usn.trim()}"
+                <button type="button" onClick={() => setUsn('')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="ml-auto text-xs font-bold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2.5 py-1 rounded-lg transition cursor-pointer"
+            >
+              Clear all filters
+            </button>
+          </div>
+        )}
+
+        <DataTable
+          columns={columns}
+          data={filteredData}
+          pageSize={10}
+          searchPlaceholder="Search within filtered report records..."
+          emptyMessage="No achievement records match the selected report criteria."
+        />
+      </div>
+
+      {/* History of Generated / Downloaded Reports */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-100 text-sm font-bold text-slate-900 font-display">
+          <History className="w-4 h-4 text-maroon-700" />
+          <span>
+            {user?.role === 'HOD' ? 'Audit History of Downloaded Reports' : 'Audit History of Generated Reports'} ({displayedLogs.length})
+          </span>
+        </div>
+
+        {displayedLogs.length > 0 ? (
+          <div className="divide-y divide-slate-100">
+            {displayedLogs.map((log) => (
+              <div key={log.report_id} className="py-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs ${
+                      log.format === 'Excel'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-maroon-50 text-maroon-700 border border-maroon-200'
+                    }`}
+                  >
+                    {log.format === 'Excel' ? 'XLS' : 'PDF'}
+                  </div>
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      {log.filters_used?.category || 'All'} Category • {log.record_count} Records
+                      {log.filters_used?.type && log.filters_used.type !== 'All' && (
+                        <span className="text-purple-700 font-semibold ml-1.5">• Type: {log.filters_used.type}</span>
+                      )}
+                      {log.filters_used?.studentName && (
+                        <span className="text-slate-700 font-normal ml-1.5">• Name: "{log.filters_used.studentName}"</span>
+                      )}
+                      {log.filters_used?.usn && (
+                        <span className="text-slate-700 font-normal ml-1.5">• USN: "{log.filters_used.usn}"</span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {user?.role === 'HOD' ? 'Downloaded' : 'Generated'} by {log.faculty_name} on {new Date(log.generated_at).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 font-mono">
+                  {log.report_id}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400 py-4 text-center">
+            No downloaded reports in your audit history yet.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};

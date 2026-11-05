@@ -1,0 +1,1097 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { achievementService } from '../../services/achievementService';
+import { templateService } from '../../services/templateService';
+import { posterService } from '../../services/posterService';
+import { PosterCanvas } from '../../components/posters/PosterCanvas';
+import { SharePosterModal } from '../../components/posters/SharePosterModal';
+import {
+  Sparkles,
+  Award,
+  Search,
+  Filter,
+  X,
+  ArrowLeft,
+  Share2,
+  Download,
+  Edit3,
+  Calendar,
+  Users,
+  User,
+  Image as ImageIcon,
+  CheckCircle,
+  Clock,
+  Layers,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+} from 'lucide-react';
+
+const DEPARTMENTS = ['All', 'CSE', 'ISE', 'ECE', 'ME', 'CV', 'AIML'];
+const CATEGORIES = ['All', 'Technical', 'Cultural', 'Sports', 'Academics', 'Other'];
+const LEVELS = ['All', 'College', 'State', 'National', 'International'];
+const TYPES = ['All', 'Individual', 'Team'];
+const ITEMS_PER_PAGE = 8;
+
+export const GeneratePosterPage = () => {
+  const { user } = useAuth();
+  const { success, warning, error: toastError } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  // Mode: 'list' or 'editor'
+  const [mode, setMode] = useState('list');
+  const [activeTab, setActiveTab] = useState('ready'); // 'ready' | 'generated'
+
+  // Data states
+  const [verifiedAchievements, setVerifiedAchievements] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [savedPosters, setSavedPosters] = useState([]);
+
+  // Editor states
+  const [selectedAchievementId, setSelectedAchievementId] = useState('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [editingPosterId, setEditingPosterId] = useState(null);
+  const [canvasInitialData, setCanvasInitialData] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Share Modal state
+  const [sharePoster, setSharePoster] = useState(null);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+
+  // Filters state
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [studentNameFilter, setStudentNameFilter] = useState('');
+  const [usnFilter, setUsnFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState('All');
+  const [catFilter, setCatFilter] = useState('All');
+  const [lvlFilter, setLvlFilter] = useState('All');
+  const [typeFilter, setTypeFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest' | 'title' | 'student'
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Load data
+  const loadData = () => {
+    let verified = achievementService.getAchievements({ status: 'Verified' });
+    if (verified.length === 0) {
+      verified = achievementService.getAchievements();
+    }
+    setVerifiedAchievements(verified);
+
+    const tmpls = templateService.getTemplates(false);
+    setTemplates(tmpls);
+
+    const posters = posterService.getPosters();
+    setSavedPosters(posters);
+  };
+
+  useEffect(() => {
+    loadData();
+    window.addEventListener('vault_storage_update', loadData);
+    return () => window.removeEventListener('vault_storage_update', loadData);
+  }, []);
+
+  // Handle URL query param: ?achievementId=...
+  useEffect(() => {
+    const achParam = searchParams.get('achievementId');
+    if (achParam && verifiedAchievements.length > 0) {
+      const match = verifiedAchievements.find(a => a.achievement_id === achParam);
+      if (match) {
+        handleStartGenerate(match);
+      }
+    }
+  }, [searchParams, verifiedAchievements]);
+
+  // Reset page when tab or filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    activeTab,
+    searchKeyword,
+    studentNameFilter,
+    usnFilter,
+    deptFilter,
+    catFilter,
+    lvlFilter,
+    typeFilter,
+    dateFrom,
+    dateTo,
+    sortBy,
+  ]);
+
+  // Build canvas initial data
+  const buildInitialDataFromSelection = (achId, tmplId, achList = verifiedAchievements, tmplList = templates) => {
+    const ach = achList.find(a => a.achievement_id === achId);
+    const tmpl = tmplList.find(t => t.template_id === tmplId);
+    if (!ach || !tmpl) return null;
+
+    const isTeam = ach.type === 'Team';
+    const allMembers = isTeam && ach.members && ach.members.length > 0 ? ach.members : [
+      {
+        user_id: ach.student_id,
+        name: ach.student_name,
+        usn: ach.student_usn,
+        dept: ach.student_dept,
+        photo_url: ach.student_photo,
+        is_lead: true,
+      }
+    ];
+
+    const teamNames = allMembers.map(m => m.name).join(', ');
+    const teamUsns = allMembers.map(m => m.usn).join(', ');
+    const tmplEvent = tmpl.layout_config?.eventPhoto;
+    const additionalPics = ach.additional_picture_urls || [];
+    const eventPhoto = ach.event_photo_url || (additionalPics[0] || '');
+
+    return {
+      achievement_id: ach.achievement_id,
+      template_id: tmpl.template_id,
+      type: ach.type || 'Individual',
+      teamName: ach.team_name || '',
+      members: allMembers,
+      headerText: tmpl.layout_config?.headerText || 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
+      subHeaderText: tmpl.layout_config?.subHeaderText || 'SMVITM, BANTAKAL',
+      congratsText: tmpl.layout_config?.congratsText || 'HEARTY CONGRATULATIONS',
+      studentName: isTeam ? teamNames : ach.student_name,
+      studentUsn: isTeam ? teamUsns : ach.student_usn,
+      department: ach.student_dept,
+      title: ach.title,
+      position: ach.position,
+      level: ach.level,
+      date: ach.achievement_date,
+      photoUrl: ach.student_photo,
+      // Photo options
+      additionalPictures: additionalPics,
+      photoSource: isTeam ? (eventPhoto ? 'event' : 'profile') : (eventPhoto ? 'both' : 'profile'),
+      eventPhotoUrl: eventPhoto,
+      eventPhotoX: tmplEvent?.x ?? 400,
+      eventPhotoY: tmplEvent?.y ?? 740,
+      eventPhotoWidth: tmplEvent?.width ?? 280,
+      eventPhotoHeight: tmplEvent?.height ?? 160,
+      eventPhotoScale: 1.0,
+      primaryColor: tmpl.theme?.primaryColor || '#8B1A3A',
+      accentColor: tmpl.theme?.accentColor || '#D4AF37',
+      bgColor: tmpl.theme?.bgColor || '#FAF5F5',
+      textColor: tmpl.theme?.textColor || '#1A181B',
+      fontFamily: tmpl.theme?.fontHeading || 'Outfit',
+      photoShape: tmpl.layout_config?.photoShape || 'circle',
+      photoX: 400,
+      photoY: 390,
+      photoScale: 1.0,
+    };
+  };
+
+  // Group achievements into Ready vs Generated
+  const { readyList, generatedList } = useMemo(() => {
+    const posterAchIds = new Set(savedPosters.map(p => p.achievement_id));
+
+    // Ready = verified achievements without a saved poster
+    const ready = verifiedAchievements.filter(a => !posterAchIds.has(a.achievement_id));
+
+    // Generated = paired (poster + its verified achievement)
+    const generated = [];
+    savedPosters.forEach(poster => {
+      const ach = verifiedAchievements.find(a => a.achievement_id === poster.achievement_id);
+      if (ach) {
+        generated.push({ poster, achievement: ach });
+      }
+    });
+
+    return { readyList: ready, generatedList: generated };
+  }, [verifiedAchievements, savedPosters]);
+
+  // Filter helper
+  const filterRecord = (ach) => {
+    // 1. Keyword
+    if (searchKeyword.trim()) {
+      const kw = searchKeyword.toLowerCase().trim();
+      const inTitle = ach.title?.toLowerCase().includes(kw);
+      const inCat = ach.category?.toLowerCase().includes(kw);
+      const inDept = ach.student_dept?.toLowerCase().includes(kw);
+      const inTeamName = ach.team_name?.toLowerCase().includes(kw);
+      const inStudent = ach.student_name?.toLowerCase().includes(kw);
+      const inUsn = ach.student_usn?.toLowerCase().includes(kw);
+      const inMembers = ach.members?.some(m =>
+        m.name?.toLowerCase().includes(kw) || m.usn?.toLowerCase().includes(kw)
+      );
+      if (!inTitle && !inCat && !inDept && !inTeamName && !inStudent && !inUsn && !inMembers) {
+        return false;
+      }
+    }
+
+    // 2. Student Name
+    if (studentNameFilter.trim()) {
+      const q = studentNameFilter.toLowerCase().trim();
+      const matchOwner = ach.student_name?.toLowerCase().includes(q);
+      const matchMember = ach.members?.some(m => m.name?.toLowerCase().includes(q));
+      if (!matchOwner && !matchMember) return false;
+    }
+
+    // 3. USN
+    if (usnFilter.trim()) {
+      const q = usnFilter.toLowerCase().trim();
+      const matchOwner = ach.student_usn?.toLowerCase().includes(q);
+      const matchMember = ach.members?.some(m => m.usn?.toLowerCase().includes(q));
+      if (!matchOwner && !matchMember) return false;
+    }
+
+    // 4. Department
+    if (deptFilter !== 'All' && ach.student_dept !== deptFilter) return false;
+
+    // 5. Category
+    if (catFilter !== 'All' && ach.category !== catFilter) return false;
+
+    // 6. Level
+    if (lvlFilter !== 'All' && ach.level !== lvlFilter) return false;
+
+    // 7. Type
+    if (typeFilter !== 'All') {
+      const achType = ach.type || 'Individual';
+      if (achType !== typeFilter) return false;
+    }
+
+    // 8. Date Range
+    if (dateFrom) {
+      const achDate = new Date(ach.achievement_date || ach.verified_at || '1970-01-01');
+      const from = new Date(dateFrom);
+      if (achDate < from) return false;
+    }
+    if (dateTo) {
+      const achDate = new Date(ach.achievement_date || ach.verified_at || '1970-01-01');
+      const to = new Date(dateTo);
+      to.setHours(23, 59, 59);
+      if (achDate > to) return false;
+    }
+
+    return true;
+  };
+
+  // Sort helper
+  const sortComparator = (a, b) => {
+    if (sortBy === 'newest') {
+      const dA = new Date(a.verified_at || a.updated_at || a.achievement_date || 0);
+      const dB = new Date(b.verified_at || b.updated_at || b.achievement_date || 0);
+      return dB - dA;
+    }
+    if (sortBy === 'oldest') {
+      const dA = new Date(a.verified_at || a.updated_at || a.achievement_date || 0);
+      const dB = new Date(b.verified_at || b.updated_at || b.achievement_date || 0);
+      return dA - dB;
+    }
+    if (sortBy === 'title') {
+      return (a.title || '').localeCompare(b.title || '');
+    }
+    if (sortBy === 'student') {
+      const nameA = a.type === 'Team' ? (a.team_name || a.student_name) : a.student_name;
+      const nameB = b.type === 'Team' ? (b.team_name || b.student_name) : b.student_name;
+      return (nameA || '').localeCompare(nameB || '');
+    }
+    return 0;
+  };
+
+  // Filtered lists
+  const filteredReady = useMemo(() => {
+    return readyList.filter(filterRecord).sort(sortComparator);
+  }, [readyList, searchKeyword, studentNameFilter, usnFilter, deptFilter, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
+
+  const filteredGenerated = useMemo(() => {
+    return generatedList
+      .filter(item => filterRecord(item.achievement))
+      .sort((itemA, itemB) => {
+        if (sortBy === 'newest') {
+          const dA = new Date(itemA.poster.updated_at || itemA.poster.created_at || 0);
+          const dB = new Date(itemB.poster.updated_at || itemB.poster.created_at || 0);
+          return dB - dA;
+        }
+        return sortComparator(itemA.achievement, itemB.achievement);
+      });
+  }, [generatedList, searchKeyword, studentNameFilter, usnFilter, deptFilter, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
+
+  // Paginated data
+  const currentItems = activeTab === 'ready' ? filteredReady : filteredGenerated;
+  const totalPages = Math.max(1, Math.ceil(currentItems.length / ITEMS_PER_PAGE));
+  const paginatedItems = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE;
+    return currentItems.slice(start, start + ITEMS_PER_PAGE);
+  }, [currentItems, currentPage]);
+
+  // Active filters count
+  const activeFiltersCount = useMemo(() => {
+    let c = 0;
+    if (searchKeyword.trim()) c++;
+    if (studentNameFilter.trim()) c++;
+    if (usnFilter.trim()) c++;
+    if (deptFilter !== 'All') c++;
+    if (catFilter !== 'All') c++;
+    if (lvlFilter !== 'All') c++;
+    if (typeFilter !== 'All') c++;
+    if (dateFrom) c++;
+    if (dateTo) c++;
+    return c;
+  }, [searchKeyword, studentNameFilter, usnFilter, deptFilter, catFilter, lvlFilter, typeFilter, dateFrom, dateTo]);
+
+  const handleClearFilters = () => {
+    setSearchKeyword('');
+    setStudentNameFilter('');
+    setUsnFilter('');
+    setDeptFilter('All');
+    setCatFilter('All');
+    setLvlFilter('All');
+    setTypeFilter('All');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  // ── Actions ──
+
+  // Start new poster from Ready achievement
+  const handleStartGenerate = (ach) => {
+    const targetTmplId = templates[0]?.template_id || '';
+    setSelectedAchievementId(ach.achievement_id);
+    setSelectedTemplateId(targetTmplId);
+    setEditingPosterId(null);
+
+    const init = buildInitialDataFromSelection(ach.achievement_id, targetTmplId, verifiedAchievements, templates);
+    if (init) {
+      setCanvasInitialData(init);
+    }
+    setMode('editor');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Edit existing poster from Generated list
+  const handleEditSavedPoster = (poster, ach) => {
+    setSelectedAchievementId(poster.achievement_id);
+    setSelectedTemplateId(poster.template_id);
+    setEditingPosterId(poster.poster_id);
+
+    const additionalPics = ach?.additional_picture_urls || [];
+    setCanvasInitialData({
+      achievement_id: poster.achievement_id,
+      template_id: poster.template_id,
+      additionalPictures: additionalPics,
+      ...poster.edit_data,
+    });
+    setMode('editor');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Download directly from Generated list
+  const handleDirectDownload = (poster) => {
+    if (!poster?.poster_url) {
+      warning('Poster image not found for download.');
+      return;
+    }
+    const safeName = (poster.edit_data?.studentName || 'Poster').replace(/[^a-zA-Z0-9]/g, '_');
+    const link = document.createElement('a');
+    link.download = `SMVITM_Poster_${safeName}.png`;
+    link.href = poster.poster_url;
+    link.click();
+    success('Poster PNG downloaded.');
+  };
+
+  // Open Share modal
+  const handleOpenShare = (poster) => {
+    setSharePoster(poster);
+    setIsShareOpen(true);
+  };
+
+  // Save handler in editor
+  const handleSavePoster = (posterPayload) => {
+    setIsSaving(true);
+    try {
+      const saved = posterService.savePoster(
+        {
+          poster_id: editingPosterId,
+          achievement_id: selectedAchievementId,
+          template_id: selectedTemplateId,
+          edit_data: posterPayload.edit_data,
+          poster_url: posterPayload.poster_url,
+        },
+        user
+      );
+
+      setEditingPosterId(saved.poster_id);
+      success('Poster saved successfully! It is now recorded under Generated posters.');
+      loadData();
+    } catch (err) {
+      toastError(err.message || 'Failed to save poster.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Template switch in editor
+  const handleTemplateChangeInEditor = (tmplId) => {
+    setSelectedTemplateId(tmplId);
+    const init = buildInitialDataFromSelection(selectedAchievementId, tmplId);
+    if (init) {
+      setCanvasInitialData(init);
+    }
+    success('Applied new template style.');
+  };
+
+  // Regenerate canvas with default layout
+  const handleRegenerate = () => {
+    const initData = buildInitialDataFromSelection(selectedAchievementId, selectedTemplateId);
+    setCanvasInitialData(initData);
+    setEditingPosterId(null);
+    success('Regenerated canvas with default template layout.');
+  };
+
+  // Selected achievement for current editor session
+  const currentEditorAchievement = verifiedAchievements.find(a => a.achievement_id === selectedAchievementId);
+
+  // ═══════════════════════════════════════════════════════════════
+  // RENDER: EDITOR MODE
+  // ═══════════════════════════════════════════════════════════════
+  if (mode === 'editor') {
+    const activeSavedPoster = editingPosterId ? savedPosters.find(sp => sp.poster_id === editingPosterId) : null;
+
+    return (
+      <div className="space-y-6 animate-fadeIn pb-12">
+        {/* Editor Top Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('list');
+                loadData();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to list</span>
+            </button>
+            <div className="h-6 w-px bg-slate-200 hidden sm:block" />
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 truncate max-w-md">
+                  {currentEditorAchievement?.title || 'Poster Editor'}
+                </h3>
+                {editingPosterId ? (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    Saved Poster
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    New Poster
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {currentEditorAchievement?.type === 'Team'
+                  ? `Team: ${currentEditorAchievement.team_name || 'Team'} (${currentEditorAchievement.members?.length || 0} members)`
+                  : `${currentEditorAchievement?.student_name} (${currentEditorAchievement?.student_usn})`} • {currentEditorAchievement?.student_dept}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {/* Template Selector */}
+            <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+              <span className="text-[11px] font-bold text-slate-600">Template:</span>
+              <select
+                value={selectedTemplateId}
+                onChange={(e) => handleTemplateChangeInEditor(e.target.value)}
+                className="text-xs bg-transparent font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
+              >
+                {templates.map(t => (
+                  <option key={t.template_id} value={t.template_id}>
+                    {t.template_name} ({t.category})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Share Button (disabled until saved) */}
+            <button
+              type="button"
+              disabled={!editingPosterId}
+              onClick={() => {
+                if (!editingPosterId) return;
+                const p = savedPosters.find(sp => sp.poster_id === editingPosterId);
+                if (p) {
+                  setSharePoster(p);
+                  setIsShareOpen(true);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition ${
+                editingPosterId
+                  ? 'bg-maroon-700 hover:bg-maroon-800 text-white cursor-pointer shadow-xs'
+                  : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
+              }`}
+              title={editingPosterId ? 'Share poster' : 'Save the poster first to enable sharing'}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Canvas & Controls */}
+        {canvasInitialData && (
+          <PosterCanvas
+            initialData={canvasInitialData}
+            onSave={handleSavePoster}
+            onRegenerate={handleRegenerate}
+            isSaving={isSaving}
+          />
+        )}
+
+        {/* Share Modal */}
+        {isShareOpen && sharePoster && (
+          <SharePosterModal
+            poster={sharePoster}
+            isOpen={isShareOpen}
+            onClose={() => setIsShareOpen(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // RENDER: LIST MODE (Ready to generate / Generated)
+  // ═══════════════════════════════════════════════════════════════
+  return (
+    <div className="space-y-6 animate-fadeIn pb-12">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl font-black text-slate-900 tracking-tight font-display">
+              Generate Poster
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-maroon-700 text-white">
+              Coordinator
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Create, customize and celebrate verified student achievements with official SMVITM posters
+          </p>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab('ready')}
+          className={`flex items-center gap-2 px-5 py-3 text-xs font-bold border-b-2 transition ${
+            activeTab === 'ready'
+              ? 'border-maroon-700 text-maroon-700 bg-maroon-50/50 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Ready to generate</span>
+          <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
+            activeTab === 'ready' ? 'bg-maroon-700 text-white' : 'bg-slate-200 text-slate-700'
+          }`}>
+            {readyList.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('generated')}
+          className={`flex items-center gap-2 px-5 py-3 text-xs font-bold border-b-2 transition ${
+            activeTab === 'generated'
+              ? 'border-maroon-700 text-maroon-700 bg-maroon-50/50 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <CheckCircle className="w-4 h-4" />
+          <span>Generated</span>
+          <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
+            activeTab === 'generated' ? 'bg-maroon-700 text-white' : 'bg-slate-200 text-slate-700'
+          }`}>
+            {generatedList.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Search & Filters Panel */}
+      <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-card space-y-3">
+        {/* Row 1: Keyword, Student Name, USN */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <input
+              type="text"
+              value={searchKeyword}
+              onChange={(e) => setSearchKeyword(e.target.value)}
+              placeholder="Search keyword / title / event..."
+              className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            />
+          </div>
+
+          <div>
+            <input
+              type="text"
+              value={studentNameFilter}
+              onChange={(e) => setStudentNameFilter(e.target.value)}
+              placeholder="Filter by Student Name..."
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            />
+          </div>
+
+          <div>
+            <input
+              type="text"
+              value={usnFilter}
+              onChange={(e) => setUsnFilter(e.target.value)}
+              placeholder="Filter by USN..."
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            />
+          </div>
+        </div>
+
+        {/* Row 2: Department, Category, Level, Type, Sort */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              Department
+            </label>
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
+            >
+              {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              Category
+            </label>
+            <select
+              value={catFilter}
+              onChange={(e) => setCatFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
+            >
+              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              Level
+            </label>
+            <select
+              value={lvlFilter}
+              onChange={(e) => setLvlFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
+            >
+              {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              Type
+            </label>
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
+            >
+              {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              Sort By
+            </label>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
+            >
+              <option value="newest">Newest Verified</option>
+              <option value="oldest">Oldest Verified</option>
+              <option value="title">Title (A-Z)</option>
+              <option value="student">Student Name (A-Z)</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Active Filters bar */}
+        {activeFiltersCount > 0 && (
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-bold text-slate-500">Active filters:</span>
+              {searchKeyword && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Keyword: {searchKeyword}
+                  <button onClick={() => setSearchKeyword('')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {studentNameFilter && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Name: {studentNameFilter}
+                  <button onClick={() => setStudentNameFilter('')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {usnFilter && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  USN: {usnFilter}
+                  <button onClick={() => setUsnFilter('')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {deptFilter !== 'All' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Dept: {deptFilter}
+                  <button onClick={() => setDeptFilter('All')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {catFilter !== 'All' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Category: {catFilter}
+                  <button onClick={() => setCatFilter('All')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {lvlFilter !== 'All' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Level: {lvlFilter}
+                  <button onClick={() => setLvlFilter('All')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+              {typeFilter !== 'All' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-700 text-xs rounded-lg">
+                  Type: {typeFilter}
+                  <button onClick={() => setTypeFilter('All')}><X className="w-3 h-3" /></button>
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="text-xs font-bold text-maroon-700 hover:text-maroon-800 underline"
+            >
+              Clear all filters
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Main List Area */}
+      {paginatedItems.length === 0 ? (
+        <div className="p-12 text-center bg-white border border-slate-200 rounded-3xl shadow-xs space-y-3">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">
+            {activeTab === 'ready' ? <Sparkles className="w-6 h-6" /> : <CheckCircle className="w-6 h-6" />}
+          </div>
+          <h3 className="text-base font-bold text-slate-800">
+            {activeTab === 'ready' ? 'No records ready for poster generation' : 'No generated posters found'}
+          </h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            {activeTab === 'ready'
+              ? 'All verified achievements already have posters generated, or no records match your active filters.'
+              : 'You have not generated any posters matching your filter criteria yet.'}
+          </p>
+          {activeFiltersCount > 0 && (
+            <button
+              onClick={handleClearFilters}
+              className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-maroon-700 hover:bg-maroon-800 rounded-xl transition"
+            >
+              Clear all filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="text-xs font-bold text-slate-500 px-1">
+            Showing {((currentPage - 1) * ITEMS_PER_PAGE) + 1} - {Math.min(currentPage * ITEMS_PER_PAGE, currentItems.length)} of {currentItems.length} records
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5">
+            {activeTab === 'ready' ? (
+              // ── Ready Cards ──
+              paginatedItems.map((ach) => {
+                const isTeam = ach.type === 'Team';
+                const members = ach.members || [];
+                const additionalPics = ach.additional_picture_urls || [];
+
+                return (
+                  <div
+                    key={ach.achievement_id}
+                    className="p-4 sm:p-5 bg-white border border-slate-200 hover:border-slate-300 rounded-2xl shadow-card transition flex flex-col md:flex-row md:items-center justify-between gap-4 group"
+                  >
+                    <div className="flex items-start gap-4 min-w-0">
+                      {/* Avatar / Team Stack */}
+                      <div className="shrink-0 pt-0.5">
+                        {isTeam ? (
+                          <div className="flex -space-x-3 overflow-hidden p-1">
+                            {members.slice(0, 3).map((m, idx) => (
+                              <img
+                                key={m.user_id || idx}
+                                src={m.photo_url || ach.student_photo}
+                                alt={m.name}
+                                className="inline-block h-10 w-10 rounded-full ring-2 ring-white object-cover shadow-2xs"
+                              />
+                            ))}
+                            {members.length > 3 && (
+                              <span className="inline-flex items-center justify-center h-10 w-10 rounded-full ring-2 ring-white bg-slate-200 text-slate-700 text-xs font-bold">
+                                +{members.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <img
+                            src={ach.student_photo}
+                            alt={ach.student_name}
+                            className="w-12 h-12 rounded-full object-cover border border-slate-200 shadow-2xs"
+                          />
+                        )}
+                      </div>
+
+                      {/* Record Details */}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-bold text-slate-900 group-hover:text-maroon-700 transition">
+                            {ach.title}
+                          </h4>
+                          {isTeam ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-700 border border-purple-200 rounded-full text-[10px] font-bold">
+                              <Users className="w-3 h-3" />
+                              Team ({members.length} members)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-full text-[10px] font-bold">
+                              <User className="w-3 h-3" />
+                              Individual
+                            </span>
+                          )}
+                          {additionalPics.length > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-[10px] font-bold">
+                              <ImageIcon className="w-3 h-3" />
+                              {additionalPics.length} photo{additionalPics.length === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-700 font-medium">
+                          {isTeam ? (
+                            <>
+                              <span className="font-bold text-slate-900">{ach.team_name || 'Team'}</span>
+                              <span className="text-slate-400"> • </span>
+                              <span className="text-slate-600">Lead: {ach.student_name}</span>
+                              <span className="text-slate-400"> • </span>
+                              <span className="text-slate-500">{members.map(m => m.name).join(', ')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-bold text-slate-900">{ach.student_name}</span>
+                              <span className="text-slate-400"> ({ach.student_usn})</span>
+                            </>
+                          )}
+                        </p>
+
+                        <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap pt-0.5">
+                          <span className="font-semibold text-slate-700">{ach.student_dept}</span>
+                          <span>•</span>
+                          <span>{ach.category}</span>
+                          <span>•</span>
+                          <span className="font-medium text-maroon-700">{ach.position} ({ach.level})</span>
+                          <span>•</span>
+                          <span>Date: {ach.achievement_date}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action */}
+                    <div className="shrink-0 flex items-center justify-end pt-2 md:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => handleStartGenerate(ach)}
+                        className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition"
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-300" />
+                        <span>Generate Poster</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              // ── Generated Cards ──
+              paginatedItems.map(({ poster, achievement: ach }) => {
+                const isTeam = ach.type === 'Team';
+                const members = ach.members || [];
+
+                return (
+                  <div
+                    key={poster.poster_id}
+                    className="p-4 sm:p-5 bg-white border border-slate-200 hover:border-slate-300 rounded-2xl shadow-card transition flex flex-col md:flex-row md:items-center justify-between gap-4 group"
+                  >
+                    <div className="flex items-start gap-4 min-w-0">
+                      {/* Poster Thumbnail */}
+                      <div className="shrink-0 w-16 h-20 rounded-xl overflow-hidden border-2 border-slate-200 bg-slate-100 shadow-2xs group-hover:scale-105 transition-transform">
+                        {poster.poster_url ? (
+                          <img
+                            src={poster.poster_url}
+                            alt="Poster thumbnail"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400 font-bold">
+                            Poster
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Details */}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-bold text-slate-900 group-hover:text-maroon-700 transition">
+                            {ach.title}
+                          </h4>
+                          {isTeam ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-700 border border-purple-200 rounded-full text-[10px] font-bold">
+                              <Users className="w-3 h-3" />
+                              Team ({members.length})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-full text-[10px] font-bold">
+                              <User className="w-3 h-3" />
+                              Individual
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            ID: {poster.poster_id}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-700 font-medium">
+                          {isTeam ? (
+                            <>
+                              <span className="font-bold text-slate-900">{ach.team_name || 'Team'}</span>
+                              <span className="text-slate-400"> • </span>
+                              <span className="text-slate-500">{members.map(m => m.name).join(', ')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="font-bold text-slate-900">{ach.student_name}</span>
+                              <span className="text-slate-400"> ({ach.student_usn})</span>
+                            </>
+                          )}
+                        </p>
+
+                        <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap pt-0.5">
+                          <span className="font-semibold text-slate-700">{ach.student_dept}</span>
+                          <span>•</span>
+                          <span>{ach.category}</span>
+                          <span>•</span>
+                          <span className="font-medium text-maroon-700">{ach.position}</span>
+                          <span>•</span>
+                          <span className="text-slate-400">
+                            Generated: {new Date(poster.updated_at || poster.created_at || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action buttons: Edit, Download, Share */}
+                    <div className="shrink-0 flex items-center gap-2 pt-2 md:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditSavedPoster(poster, ach)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+                        title="Edit poster"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDirectDownload(poster)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+                        title="Download poster PNG"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Download</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenShare(poster)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition"
+                        title="Share poster on social platforms or email"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-4 border-t border-slate-200">
+              <button
+                type="button"
+                disabled={currentPage === 1}
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Previous</span>
+              </button>
+
+              <div className="flex items-center gap-1">
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                  <button
+                    key={p}
+                    onClick={() => setCurrentPage(p)}
+                    className={`w-8 h-8 rounded-xl text-xs font-bold transition ${
+                      currentPage === p
+                        ? 'bg-maroon-700 text-white shadow-2xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Share Modal */}
+      {isShareOpen && sharePoster && (
+        <SharePosterModal
+          poster={sharePoster}
+          isOpen={isShareOpen}
+          onClose={() => setIsShareOpen(false)}
+        />
+      )}
+    </div>
+  );
+};
+

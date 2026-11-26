@@ -1,0 +1,115 @@
+'use strict';
+
+const posterService = require('../services/posterService');
+const { successResponse, errorResponse } = require('../utils/response');
+
+const posterController = {
+  /**
+   * GET /api/v1/posters/templates
+   */
+  async getTemplates(req, res, next) {
+    try {
+      const data = await posterService.getTemplates();
+      successResponse(res, data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/v1/posters
+   * Query: ?achievement_id=&generated_by=
+   */
+  async getPosters(req, res, next) {
+    try {
+      const filters = {};
+      if (req.query.achievement_id) filters.achievement_id = Number(req.query.achievement_id);
+      if (req.query.generated_by)   filters.generated_by   = Number(req.query.generated_by);
+      const data = await posterService.getPosters(filters);
+      successResponse(res, data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/v1/posters/:id
+   */
+  async getPosterById(req, res, next) {
+    try {
+      const posterId = Number(req.params.id);
+      if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+      const data = await posterService.getPosterById(posterId);
+      successResponse(res, data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/v1/posters  OR  PUT /api/v1/posters/:id
+   * Body: { achievement_id, template_id, edit_data, poster_file_id, poster_id? }
+   */
+  async savePoster(req, res, next) {
+    try {
+      // On PUT, inject poster_id from URL params
+      const posterData = { ...req.body };
+      if (req.params.id) posterData.poster_id = Number(req.params.id);
+
+      const data = await posterService.savePoster(posterData, req.user);
+      successResponse(res, data, posterData.poster_id ? 200 : 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PUT /api/v1/posters/:id/publish
+   * Body: { is_published: true|false }
+   */
+  async publishPoster(req, res, next) {
+    try {
+      const posterId = Number(req.params.id);
+      if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+      const { is_published } = req.body;
+      const data = await posterService.publishPoster(posterId, Boolean(is_published), req.user);
+      successResponse(res, data);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * DELETE /api/v1/posters/:id
+   */
+  async deletePoster(req, res, next) {
+    try {
+      const posterId = Number(req.params.id);
+      if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+      await posterService.deletePoster(posterId, req.user);
+      successResponse(res, { deleted: true, poster_id: posterId });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/v1/posters/public/:id
+   * Unauthenticated endpoint for viewing published shared posters
+   */
+  async getPublicPosterById(req, res, next) {
+    try {
+      const posterId = Number(req.params.id);
+      if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+      const data = await posterService.getPosterById(posterId);
+      if (!data.is_published) {
+        return errorResponse(res, 'This poster is not currently published.', 403);
+      }
+      successResponse(res, data);
+    } catch (err) {
+      next(err);
+    }
+  },
+};
+
+module.exports = posterController;

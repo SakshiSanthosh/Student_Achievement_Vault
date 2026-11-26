@@ -1,0 +1,407 @@
+const { supabase, supabaseAdmin } = require('../integrations/supabase/client');
+const db = require('../integrations/supabase/db');
+const { ROLES } = require('../constants/roles');
+const logger = require('../utils/logger');
+
+const authService = {
+  async login(email, password) {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // 1. Look up user profile in public.users first
+    const appUser = await db.getUserByEmail(normalizedEmail);
+    if (!appUser) {
+      throw new Error('No institutional account found with this email address.');
+    }
+
+    if (!appUser.is_active) {
+      throw new Error('Your institutional account has been deactivated. Please contact SMVITM Admin.');
+    }
+
+    // 2. Authenticate with Supabase Auth
+    const authClient = supabaseAdmin || supabase;
+    if (!authClient) {
+      throw new Error('Authentication service is currently unconfigured.');
+    }
+
+    const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    });
+
+    if (authError || !authData.session) {
+      logger.warn(`Failed login attempt for ${normalizedEmail}`, authError);
+      throw new Error('Invalid email or password.');
+    }
+
+    // 3. Ensure auth_id is linked if missing
+    if (!appUser.auth_id && authData.user?.id) {
+      logger.info(`Linking auth_id ${authData.user.id} to user_id ${appUser.user_id}`);
+      await db.linkAuthId(appUser.user_id, authData.user.id);
+      appUser.auth_id = authData.user.id;
+    }
+
+    return {
+      user: appUser,
+      token: authData.session.access_token,
+      expires_at: authData.session.expires_at,
+    };
+  },
+
+  async register(studentData) {
+    const normalizedEmail = studentData.email.trim().toLowerCase();
+    const normalizedUsn = studentData.usn.trim().toUpperCase();
+
+    // 1. Check if record already exists by email in public.users
+    const existing = await db.getUserByEmail(normalizedEmail);
+
+    // 2. Check if a different user already holds this USN (to prevent USN collision / identity mismatch)
+    const existingByUsn = db.getUserByUsn ? await db.getUserByUsn(normalizedUsn) : null;
+    if (existingByUsn && existing && existingByUsn.user_id !== existing.user_id) {
+      throw Object.assign(
+        new Error('Institutional record mismatch: USN is associated with another student account.'),
+        { statusCode: 400 }
+      );
+    }
+    if (existingByUsn && !existing) {
+      throw Object.assign(
+        new Error('A student record with this USN already exists with a different institutional email.'),
+        { statusCode: 400 }
+      );
+    }
+
+    const authClient = supabaseAdmin || supabase;
+    if (!authClient) {
+      throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
+    }
+
+    // 3. CASE A: Existing Student Record in public.users
+    if (existing) {
+      // 3.1. If already linked with auth_id, reject duplicate registration
+      if (existing.auth_id) {
+        throw Object.assign(
+          new Error('An account with this email address has already been registered. Please sign in instead.'),
+          { statusCode: 409 }
+        );
+      }
+
+      // 3.2. Validate eligibility before creating credentials in Auth provider
+      if (!existing.is_active) {
+        throw Object.assign(
+          new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
+          { statusCode: 403 }
+        );
+      }
+
+      if (existing.role && existing.role !== ROLES.STUDENT) {
+        throw Object.assign(
+          new Error('Account registration is only available for student accounts.'),
+          { statusCode: 403 }
+        );
+      }
+
+      const existingUsn = (existing.usn_or_emp_id || '').trim().toUpperCase();
+      if (existingUsn && existingUsn !== normalizedUsn) {
+        throw Object.assign(
+          new Error('USN does not match institutional pre-provisioned records.'),
+          { statusCode: 400 }
+        );
+      }
+
+      // 3.3. Create Supabase Auth user
+      const { data: authData, error: authError } = await authClient.auth.signUp({
+        email: normalizedEmail,
+        password: studentData.password,
+        options: {
+          data: {
+            name: existing.name || studentData.name.trim(),
+            usn: normalizedUsn,
+            role: ROLES.STUDENT,
+          },
+        },
+      });
+
+      if (authError) {
+        logger.error('Supabase auth signup failed for existing student claim', authError);
+        throw Object.assign(
+          new Error(authError.message || 'Registration failed at authentication service.'),
+          { statusCode: authError.status || 400 }
+        );
+      }
+
+      if (authData.user?.identities && authData.user.identities.length === 0) {
+        throw Object.assign(
+          new Error('An authentication account with this email address already exists. Please sign in instead.'),
+          { statusCode: 409 }
+        );
+      }
+
+      const authId = authData.user?.id || null;
+      if (!authId) {
+        throw Object.assign(
+          new Error('Authentication provider did not return a valid user identity.'),
+          { statusCode: 500 }
+        );
+      }
+
+      // 3.4. Link newly created Auth ID to existing public.users record
+      let linkedUser;
+      try {
+        const additionalUpdates = {};
+        if (studentData.photo_file_id || studentData.photo_url) {
+          additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
+        }
+        if (studentData.year_of_study && !existing.year_of_study) {
+          additionalUpdates.year_of_study = Number(studentData.year_of_study);
+        }
+        linkedUser = await this.claimAccount(normalizedEmail, normalizedUsn, authId, additionalUpdates);
+      } catch (linkError) {
+        logger.error(`Failed to link auth_id ${authId} to existing student record`, linkError);
+        await this._cleanupOrphanedAuthUser(authId);
+        throw Object.assign(
+          new Error(linkError.message || 'Failed to link account to student record. Please try again.'),
+          { statusCode: linkError.statusCode || 500 }
+        );
+      }
+
+      return {
+        user: linkedUser,
+        session: authData.session || null,
+        requiresEmailVerification: !authData.session,
+        is_claimed: true,
+      };
+    }
+
+    // 4. CASE B: Brand-New Student Record (no record in public.users)
+    const { data: authData, error: authError } = await authClient.auth.signUp({
+      email: normalizedEmail,
+      password: studentData.password,
+      options: {
+        data: {
+          name: studentData.name.trim(),
+          usn: normalizedUsn,
+          role: ROLES.STUDENT,
+        },
+      },
+    });
+
+    if (authError) {
+      logger.error('Supabase auth signup failed', authError);
+      throw Object.assign(
+        new Error(authError.message || 'Registration failed at authentication service.'),
+        { statusCode: authError.status || 400 }
+      );
+    }
+
+    if (authData.user?.identities && authData.user.identities.length === 0) {
+      throw Object.assign(
+        new Error('An authentication account with this email address already exists. Please sign in instead.'),
+        { statusCode: 409 }
+      );
+    }
+
+    const authId = authData.user?.id || null;
+
+    let newUser;
+    try {
+      newUser = await db.createUser({
+        auth_id: authId,
+        usn_or_emp_id: normalizedUsn,
+        name: studentData.name.trim(),
+        email: normalizedEmail,
+        role: ROLES.STUDENT,
+        dept_id: studentData.dept_id || 1,
+        year_of_study: Number(studentData.year_of_study) || 1,
+        photo_file_id: studentData.photo_file_id || studentData.photo_url || null,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      });
+    } catch (createErr) {
+      logger.error('Failed to insert new student record in database', createErr);
+      await this._cleanupOrphanedAuthUser(authId);
+      throw createErr;
+    }
+
+    return {
+      user: newUser,
+      session: authData.session || null,
+      requiresEmailVerification: !authData.session,
+      is_claimed: false,
+    };
+  },
+
+  async _cleanupOrphanedAuthUser(authId) {
+    if (!authId) return;
+    try {
+      const admin = supabaseAdmin?.auth?.admin || (supabase?.auth?.admin ? supabase.auth.admin : null);
+      if (admin && admin.deleteUser) {
+        await admin.deleteUser(authId);
+        logger.info(`Cleaned up orphaned auth user ${authId}`);
+      }
+    } catch (err) {
+      logger.warn(`Failed to clean up orphaned auth user ${authId}: ${err.message}`);
+    }
+  },
+
+  async getCurrentUserProfile(userId) {
+    const user = await db.getUserById(userId);
+    if (!user) throw new Error('User profile not found.');
+    return user;
+  },
+
+  async claimAccount(email, usn, authId, additionalUpdates = {}) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedUsn = usn.trim().toUpperCase();
+
+    const candidate = await db.getUserByEmail(normalizedEmail);
+    if (!candidate) {
+      throw Object.assign(
+        new Error('No pre-provisioned student record found for this email.'),
+        { statusCode: 404 }
+      );
+    }
+
+    if (!candidate.is_active) {
+      throw Object.assign(
+        new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (candidate.role && candidate.role !== ROLES.STUDENT) {
+      throw Object.assign(
+        new Error('Account claim is only available for student records.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (candidate.auth_id && candidate.auth_id !== authId) {
+      throw Object.assign(
+        new Error('This student record has already been linked to an identity. Please log in instead.'),
+        { statusCode: 409 }
+      );
+    }
+
+    const candidateUsn = (candidate.usn_or_emp_id || '').trim().toUpperCase();
+    if (candidateUsn && candidateUsn !== normalizedUsn) {
+      throw Object.assign(
+        new Error('USN does not match institutional pre-provisioned records.'),
+        { statusCode: 400 }
+      );
+    }
+
+    const updated = await db.linkAuthId(candidate.user_id, authId, additionalUpdates);
+    return updated;
+  },
+
+  /**
+   * Change password for the currently authenticated user.
+   * Requires the user's current (old) password to be provided to Supabase Auth.
+   */
+  async changePassword(userId, oldPassword, newPassword, userEmail, userToken) {
+    if (!newPassword || newPassword.length < 6) {
+      throw Object.assign(new Error('New password must be at least 6 characters.'), { statusCode: 400 });
+    }
+
+    const authClient = supabaseAdmin || supabase;
+    if (!authClient) {
+      throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
+    }
+
+    // Re-authenticate with old password to validate it
+    const user = await db.getUserById(userId);
+    if (!user) throw Object.assign(new Error('User not found.'), { statusCode: 404 });
+
+    const { error: signInError } = await authClient.auth.signInWithPassword({
+      email: user.email,
+      password: oldPassword,
+    });
+
+    if (signInError) {
+      throw Object.assign(new Error('Current password is incorrect.'), { statusCode: 401 });
+    }
+
+    // Update the password in Supabase Auth via admin API
+    if (!user.auth_id) {
+      throw Object.assign(new Error('User account is not linked to an authentication identity.'), { statusCode: 400 });
+    }
+
+    const { error: updateError } = await authClient.auth.admin.updateUserById(user.auth_id, {
+      password: newPassword,
+    });
+
+    if (updateError) {
+      throw Object.assign(new Error(updateError.message || 'Password update failed.'), { statusCode: 500 });
+    }
+
+    logger.info(`Password changed successfully for user_id ${userId}`);
+    return { success: true, message: 'Password changed successfully.' };
+  },
+
+  /**
+   * Initiate a password reset email (forgot password flow).
+   * Uses Supabase Auth magic link / reset email.
+   */
+  async requestPasswordReset(email) {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const authClient = supabaseAdmin || supabase;
+    if (!authClient) {
+      throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
+    }
+
+    // Check the user exists in public.users (don't reveal whether account exists for security)
+    const user = await db.getUserByEmail(normalizedEmail);
+    // Regardless of whether user exists, return success to prevent email enumeration
+    if (!user) {
+      return { success: true, message: 'If this email is registered, password reset instructions have been sent.' };
+    }
+
+    const { error } = await authClient.auth.resetPasswordForEmail(normalizedEmail);
+    if (error) {
+      logger.warn(`Password reset request failed for ${normalizedEmail}:`, error);
+      // Still return success to avoid revealing account existence
+    }
+
+    return { success: true, message: 'If this email is registered, password reset instructions have been sent.' };
+  },
+
+  /**
+   * Admin resets a user's password to a specified default.
+   * Uses Supabase Auth admin API - no old password required.
+   */
+  async adminResetPassword(targetUserId, newPassword = 'Password@123', actorUser) {
+    if (actorUser.role !== ROLES.ADMIN) {
+      throw Object.assign(new Error('Unauthorized: Only administrators can reset account passwords.'), { statusCode: 403 });
+    }
+
+    const targetUser = await db.getUserById(targetUserId);
+    if (!targetUser) {
+      throw Object.assign(new Error('Target user not found.'), { statusCode: 404 });
+    }
+
+    if (!targetUser.auth_id) {
+      throw Object.assign(
+        new Error('This user account is not yet linked to an authentication identity and cannot have their password reset.'),
+        { statusCode: 400 }
+      );
+    }
+
+    const authClient = supabaseAdmin || supabase;
+    if (!authClient) {
+      throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
+    }
+
+    const { error } = await authClient.auth.admin.updateUserById(targetUser.auth_id, {
+      password: newPassword,
+    });
+
+    if (error) {
+      throw Object.assign(new Error(error.message || 'Password reset failed.'), { statusCode: 500 });
+    }
+
+    logger.info(`Admin user_id ${actorUser.user_id} reset password for user_id ${targetUserId}`);
+    return { success: true, message: `Password reset successfully for ${targetUser.name}.` };
+  },
+};
+
+module.exports = authService;

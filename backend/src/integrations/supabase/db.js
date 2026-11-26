@@ -1,0 +1,639 @@
+const { supabase, supabaseAdmin } = require('./client');
+const logger = require('../../utils/logger');
+
+// Select active client (Admin client preferred for server operations to avoid RLS lookup deadlocks)
+const client = () => supabaseAdmin || supabase;
+
+const db = {
+  // =========================================================================
+  // USERS
+  // =========================================================================
+  async getUserByAuthId(authId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('users')
+      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .eq('auth_id', authId)
+      .maybeSingle();
+
+    if (error) {
+      logger.error('Error fetching user by auth_id', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async getUserByEmail(email) {
+    if (!client()) return null;
+    const normalized = email.trim().toLowerCase();
+    const { data, error } = await client()
+      .from('users')
+      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .ilike('email', normalized)
+      .maybeSingle();
+
+    if (error) {
+      logger.error('Error fetching user by email', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async getUserByUsn(usn) {
+    if (!client()) return null;
+    const normalized = usn.trim().toUpperCase();
+    const { data, error } = await client()
+      .from('users')
+      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .ilike('usn_or_emp_id', normalized)
+      .maybeSingle();
+
+    if (error) {
+      logger.error('Error fetching user by usn', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async getUserById(userId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('users')
+      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (error) {
+      logger.error('Error fetching user by user_id', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async getUsers(filters = {}) {
+    if (!client()) return [];
+    let query = client()
+      .from('users')
+      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at');
+
+    if (filters.role) query = query.eq('role', filters.role);
+    if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
+    if (filters.dept_id) query = query.eq('dept_id', filters.dept_id);
+
+    const { data, error } = await query.order('user_id', { ascending: true });
+    if (error) {
+      logger.error('Error listing users', error);
+      throw error;
+    }
+    return data || [];
+  },
+
+  async createUser(userData) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('users')
+      .insert([userData])
+      .select()
+      .single();
+
+    if (error) {
+      logger.error('Error creating user', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async updateUser(userId, updates) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('users')
+      .update(updates)
+      .eq('user_id', userId)
+      .select()
+      .single();
+
+    if (error) {
+      logger.error('Error updating user', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async linkAuthId(userId, authId, additionalUpdates = {}) {
+    if (!client()) return null;
+    const updates = { auth_id: authId, ...additionalUpdates };
+    const { data, error } = await client()
+      .from('users')
+      .update(updates)
+      .eq('user_id', userId)
+      .select()
+      .single();
+
+    if (error) {
+      logger.error('Error linking user auth_id', error);
+      throw error;
+    }
+    return data;
+  },
+
+  // =========================================================================
+  // DEPARTMENTS & CATEGORIES
+  // =========================================================================
+  async getDepartments() {
+    if (!client()) return [];
+    // Column is dept_name (confirmed from schema); fallback tries dept_id order
+    const { data, error } = await client()
+      .from('departments')
+      .select('*')
+      .order('dept_id', { ascending: true });
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getCategories() {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('categories')
+      .select('*')
+      .order('category_id', { ascending: true });
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  // =========================================================================
+  // ACHIEVEMENTS
+  // =========================================================================
+  async getAchievements(filters = {}) {
+    if (!client()) return [];
+    let query = client()
+      .from('achievements')
+      .select(`
+        achievement_id, student_id, category_id, title, description, level,
+        position, achievement_date, certificate_file_id, auto_filled,
+        extraction_confidence, name_match, status, submitted_at,
+        legacy_achievement_id, place, data_source, remarks, team_id,
+        organization_name, stage_photo_file_id
+      `);
+
+    if (filters.student_id) query = query.eq('student_id', filters.student_id);
+    if (filters.category_id) query = query.eq('category_id', filters.category_id);
+    if (filters.status) query = query.eq('status', filters.status);
+    if (filters.level) query = query.eq('level', filters.level);
+    if (filters.team_id) query = query.eq('team_id', filters.team_id);
+
+    const { data, error } = await query.order('achievement_id', { ascending: false });
+    if (error) {
+      logger.error('Error fetching achievements', error);
+      throw error;
+    }
+    return data || [];
+  },
+
+  async getAchievementById(achievementId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('achievements')
+      .select('*')
+      .eq('achievement_id', achievementId)
+      .maybeSingle();
+
+    if (error) {
+      logger.error(`Error fetching achievement ${achievementId}`, error);
+      throw error;
+    }
+    return data;
+  },
+
+  async createAchievement(payload) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('achievements')
+      .insert([payload])
+      .select()
+      .single();
+
+    if (error) {
+      logger.error('Error inserting achievement', error);
+      throw error;
+    }
+    return data;
+  },
+
+  async updateAchievement(achievementId, updates) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('achievements')
+      .update(updates)
+      .eq('achievement_id', achievementId)
+      .select()
+      .single();
+
+    if (error) {
+      logger.error(`Error updating achievement ${achievementId}`, error);
+      throw error;
+    }
+    return data;
+  },
+
+  // =========================================================================
+  // VERIFICATION
+  // =========================================================================
+  async getVerificationsByAchievementId(achievementId) {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('verification')
+      .select('*')
+      .eq('achievement_id', achievementId)
+      .order('verified_at', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  async recordVerification({ achievementId, verifiedBy, decision, remarks }) {
+    if (!client()) return null;
+
+    // 1. Insert verification record
+    const { data: verData, error: verError } = await client()
+      .from('verification')
+      .insert([{
+        achievement_id: achievementId,
+        verified_by: verifiedBy,
+        decision,
+        remarks: remarks || (decision === 'Verified' ? 'Approved by coordinator.' : ''),
+        verified_at: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (verError) {
+      logger.error('Error inserting verification record', verError);
+      throw verError;
+    }
+
+    // 2. Update achievement status
+    const { data: achData, error: achError } = await client()
+      .from('achievements')
+      .update({ status: decision })
+      .eq('achievement_id', achievementId)
+      .select()
+      .single();
+
+    if (achError) {
+      logger.error('Error updating achievement status after verification', achError);
+      throw achError;
+    }
+
+    return {
+      verification: verData,
+      achievement: achData,
+    };
+  },
+
+  // =========================================================================
+  // TEAMS & TEAM MEMBERS
+  // =========================================================================
+  async createTeam(teamName, createdBy) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('teams')
+      .insert([{
+        team_name: teamName,
+        created_by: createdBy,
+        created_at: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async addTeamMember(teamId, studentId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('team_members')
+      .insert([{
+        team_id: teamId,
+        student_id: studentId,
+        joined_at: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async getTeamMembers(teamId) {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('team_members')
+      .select(`
+        team_member_id, team_id, student_id, joined_at,
+        users:student_id ( user_id, name, usn_or_emp_id, email, dept_id, photo_file_id )
+      `)
+      .eq('team_id', teamId);
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getUserTeams(studentId) {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('team_members')
+      .select('team_id, teams:team_id ( team_id, team_name, created_by, created_at )')
+      .eq('student_id', studentId);
+
+    if (error) throw error;
+    return data ? data.map(d => d.teams) : [];
+  },
+
+  // =========================================================================
+  // POSTERS & TEMPLATES
+  // =========================================================================
+  async getPosterTemplates() {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('poster_templates')
+      .select('*')
+      .order('template_id', { ascending: true });
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getPosters(filters = {}) {
+    if (!client()) return [];
+    let query = client()
+      .from('posters')
+      .select('*');
+
+    if (filters.achievement_id) query = query.eq('achievement_id', filters.achievement_id);
+    if (filters.template_id) query = query.eq('template_id', filters.template_id);
+    if (filters.generated_by) query = query.eq('generated_by', filters.generated_by);
+
+    const { data, error } = await query.order('poster_id', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getPosterById(posterId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('posters')
+      .select('*')
+      .eq('poster_id', posterId)
+      .maybeSingle();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async createPoster(posterData) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('posters')
+      .insert([{
+        achievement_id: posterData.achievement_id,
+        template_id: posterData.template_id,
+        generated_by: posterData.generated_by,
+        edit_data: posterData.edit_data,
+        poster_file_id: posterData.poster_file_id || null,
+        generated_at: new Date().toISOString(),
+        last_edited_at: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async updatePoster(posterId, updates) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('posters')
+      .update({
+        ...updates,
+        last_edited_at: new Date().toISOString(),
+      })
+      .eq('poster_id', posterId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async deletePoster(posterId) {
+    if (!client()) return null;
+    const { error } = await client()
+      .from('posters')
+      .delete()
+      .eq('poster_id', posterId);
+
+    if (error) throw error;
+    return true;
+  },
+
+  // =========================================================================
+  // REPORT LOG
+  // =========================================================================
+  async logReport({ generatedBy, reportType = 'ACHIEVEMENT_EXPORT', filtersApplied = {} }) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('report_log')
+      .insert([{
+        report_type: reportType,
+        generated_by: generatedBy,
+        filters_applied: filtersApplied,
+        generated_at: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async getReportLogs() {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('report_log')
+      .select('*')
+      .order('generated_at', { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  // =========================================================================
+  // COORDINATOR CATEGORY ASSIGNMENTS
+  // =========================================================================
+
+  /**
+   * Helper that executes a query against 'coordinator_category_assignments' (primary)
+   * and falls back to 'coordinator_categories' if the first table does not exist.
+   */
+  async _queryCoordinatorTable(queryBuilderFn) {
+    if (!client()) return { data: null, error: null };
+    
+    // Try coordinator_category_assignments first (verified live table name)
+    let res = await queryBuilderFn(client().from('coordinator_category_assignments'));
+    if (res.error && (res.error.code === '42P01' || res.error.message?.includes('does not exist') || res.error.message?.includes('not found'))) {
+      // Fallback to coordinator_categories
+      res = await queryBuilderFn(client().from('coordinator_categories'));
+    }
+    return res;
+  },
+
+  /**
+   * Returns the category assignment for a single coordinator, or null.
+   */
+  async getCoordinatorCategory(coordinatorId) {
+    if (!client()) return null;
+    const { data, error } = await this._queryCoordinatorTable(q =>
+      q.select('assignment_id, coordinator_id, category_id, assigned_by, assigned_at')
+       .eq('coordinator_id', coordinatorId)
+       .maybeSingle()
+    );
+
+    if (error) {
+      logger.error('Error fetching coordinator category', error);
+      throw error;
+    }
+    return data;
+  },
+
+  /**
+   * Returns all coordinator→category assignments with coordinator user details.
+   */
+  async getCoordinatorCategories() {
+    if (!client()) return [];
+    const { data, error } = await this._queryCoordinatorTable(q =>
+      q.select(`
+        assignment_id, coordinator_id, category_id, assigned_by, assigned_at,
+        users:coordinator_id ( user_id, name, email, usn_or_emp_id, is_active, role )
+      `)
+      .order('category_id', { ascending: true })
+    );
+
+    if (error) {
+      // If join syntax fails, fallback to simple query
+      const fallback = await this._queryCoordinatorTable(q =>
+        q.select('assignment_id, coordinator_id, category_id, assigned_by, assigned_at')
+         .order('category_id', { ascending: true })
+      );
+      if (fallback.error) {
+        logger.error('Error fetching coordinator categories', fallback.error);
+        throw fallback.error;
+      }
+      return fallback.data || [];
+    }
+    return data || [];
+  },
+
+  /**
+   * Returns active users eligible to become category coordinators (Faculty, Coordinator, Admin).
+   */
+  async getEligibleCoordinators() {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('users')
+      .select('user_id, name, email, usn_or_emp_id, role, dept_id, is_active')
+      .in('role', ['Coordinator', 'Faculty', 'Admin'])
+      .eq('is_active', true)
+      .order('name', { ascending: true });
+
+    if (error) {
+      logger.error('Error fetching eligible coordinators', error);
+      throw error;
+    }
+    return data || [];
+  },
+
+  /**
+   * Assign a coordinator to a category.
+   * Performs an immediate replacement: removes any existing assignment for that category,
+   * then inserts the new assignment, ensuring strict 1-to-1 mapping and immediate access update.
+   */
+  async assignCoordinatorCategory(coordinatorId, categoryId, assignedBy) {
+    if (!client()) return null;
+
+    // 1. Remove any previous assignment on this category (immediate revocation for previous coordinator)
+    await this.removeCoordinatorCategory(categoryId);
+
+    // 2. Insert new assignment
+    const { data, error } = await this._queryCoordinatorTable(q =>
+      q.insert([{
+        coordinator_id: coordinatorId,
+        category_id:    categoryId,
+        assigned_by:    assignedBy,
+        assigned_at:    new Date().toISOString(),
+      }])
+      .select()
+      .single()
+    );
+
+    if (error) {
+      logger.error('Error assigning coordinator category', error);
+      throw error;
+    }
+    return data;
+  },
+
+  /**
+   * Remove the coordinator assignment for a given category.
+   */
+  async removeCoordinatorCategory(categoryId) {
+    if (!client()) return null;
+    const { error } = await this._queryCoordinatorTable(q =>
+      q.delete().eq('category_id', categoryId)
+    );
+
+    if (error) {
+      logger.error('Error removing coordinator category', error);
+      throw error;
+    }
+    return true;
+  },
+
+  // =========================================================================
+  // POSTERS — additional helpers
+  // =========================================================================
+
+  /**
+   * Get all achievement IDs linked to a poster (poster_achievements table).
+   */
+  async getPosterAchievements(posterId) {
+    if (!client()) return [];
+    const { data, error } = await client()
+      .from('poster_achievements')
+      .select('*')
+      .eq('poster_id', posterId);
+
+    if (error) throw error;
+    return data || [];
+  },
+
+  /**
+   * Link an achievement to a poster (many-to-many via poster_achievements).
+   */
+  async linkPosterAchievement(posterId, achievementId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('poster_achievements')
+      .insert([{ poster_id: posterId, achievement_id: achievementId }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+};
+
+module.exports = db;

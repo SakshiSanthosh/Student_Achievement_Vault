@@ -1,0 +1,39 @@
+'use strict';
+
+const { Router } = require('express');
+const router = Router();
+const ctrl = require('../controllers/posterController');
+const { authenticate } = require('../middleware/auth');
+const { requireRole, requireActiveUser } = require('../middleware/roleGuard');
+const { ROLES } = require('../constants/roles');
+
+const coordinators = [ROLES.COORDINATOR, ROLES.ADMIN];
+
+// GET /api/v1/posters/public/:id — Unauthenticated public viewing of published posters
+router.get('/public/:id', ctrl.getPublicPosterById);
+
+// All subsequent routes require authentication + active user
+router.use(authenticate, requireActiveUser());
+
+// GET  /api/v1/posters/templates
+router.get('/templates', ctrl.getTemplates);
+
+// GET  /api/v1/posters
+router.get('/',          ctrl.getPosters);
+
+// POST /api/v1/posters            — Coordinator / Admin
+router.post('/',         requireRole(coordinators), ctrl.savePoster);
+
+// GET  /api/v1/posters/:id
+router.get('/:id',       ctrl.getPosterById);
+
+// PUT  /api/v1/posters/:id        — edit poster
+router.put('/:id',       requireRole(coordinators), ctrl.savePoster);
+
+// PUT  /api/v1/posters/:id/publish — publish / unpublish
+router.put('/:id/publish', requireRole(coordinators), ctrl.publishPoster);
+
+// DELETE /api/v1/posters/:id       — delete poster
+router.delete('/:id',    requireRole(coordinators), ctrl.deletePoster);
+
+module.exports = router;

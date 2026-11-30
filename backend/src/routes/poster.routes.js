@@ -33,6 +33,9 @@ router.put('/:id',       requireRole(coordinators), ctrl.savePoster);
 // PUT  /api/v1/posters/:id/publish — publish / unpublish
 router.put('/:id/publish', requireRole(coordinators), ctrl.publishPoster);
 
+// POST /api/v1/posters/:id/email   — dispatch poster announcement email
+router.post('/:id/email',   requireRole(coordinators), ctrl.sendPosterEmail);
+
 // DELETE /api/v1/posters/:id       — delete poster
 router.delete('/:id',    requireRole(coordinators), ctrl.deletePoster);
 

@@ -75,6 +75,20 @@ const fileService = {
   },
 
   async getFileStream(fileId) {
+    if (fileId && (fileId.startsWith('sb:') || fileId.startsWith('certificates/') || fileId.startsWith('posters/') || fileId.startsWith('profile-photos/'))) {
+      const parts = fileId.replace(/^sb:/, '').split('/');
+      const bucket = parts[0];
+      const filePath = parts.slice(1).join('/');
+      const { Readable } = require('stream');
+      const storageService = require('../integrations/supabase/storageService');
+      const blob = await storageService.downloadFile(bucket, filePath);
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      return {
+        stream: Readable.from(buffer),
+        mimeType: blob.type || 'application/octet-stream',
+        filename: filePath.split('/').pop(),
+      };
+    }
     return await getDriveFileStream(fileId);
   },
 

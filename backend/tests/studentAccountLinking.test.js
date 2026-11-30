@@ -66,60 +66,49 @@ describe('Student Account Linking & Registration Flow', () => {
     jest.clearAllMocks();
   });
 
-  // 1. New student registration
-  test('1. New student registration creates auth user and inserts public.users record', async () => {
+  // 1. Non-existent USN rejected
+  test('1. Non-existent USN is rejected with 404 error', async () => {
     db.getUserByEmail.mockResolvedValue(null);
     db.getUserByUsn.mockResolvedValue(null);
 
-    supabaseAdmin.auth.signUp.mockResolvedValue({
-      data: {
-        user: { id: 'new-auth-id-101', identities: [{ id: 'new-auth-id-101' }] },
-        session: { access_token: 'token-new-101' },
-      },
-      error: null,
-    });
-
-    db.createUser.mockResolvedValue({
-      user_id: 101,
-      auth_id: 'new-auth-id-101',
-      name: 'Pooja Bhat',
-      email: 'pooja.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS088',
-      role: ROLES.STUDENT,
-      dept_id: 1,
-      year_of_study: 2,
-      photo_file_id: 'https://example.com/pooja.jpg',
-      is_active: true,
-    });
-
     const payload = {
-      name: 'Pooja Bhat',
-      email: 'pooja.cs@sode-edu.in',
+      name: 'Unregistered Student',
+      email: 'unregistered@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS088',
+      usn: '4MW24AD999',
       dept_id: 1,
-      year_of_study: 2,
-      photo_url: 'https://example.com/pooja.jpg',
+      year_of_study: 1,
+      photo_url: 'https://example.com/photo.jpg',
     };
 
-    const result = await authService.register(payload);
-
-    expect(db.getUserByEmail).toHaveBeenCalledWith('pooja.cs@sode-edu.in');
-    expect(supabaseAdmin.auth.signUp).toHaveBeenCalledWith({
-      email: 'pooja.cs@sode-edu.in',
-      password: 'Password@123',
-      options: {
-        data: {
-          name: 'Pooja Bhat',
-          usn: '4SU22CS088',
-          role: ROLES.STUDENT,
-        },
-      },
+    await expect(authService.register(payload)).rejects.toMatchObject({
+      message: expect.stringContaining('USN not found in registered student records'),
+      statusCode: 404,
     });
-    expect(db.createUser).toHaveBeenCalledTimes(1);
+
+    expect(supabaseAdmin.auth.signUp).not.toHaveBeenCalled();
+    expect(db.createUser).not.toHaveBeenCalled();
     expect(db.linkAuthId).not.toHaveBeenCalled();
-    expect(result.is_claimed).toBe(false);
-    expect(result.user.user_id).toBe(101);
+  });
+
+  // 1b. Invalid USN format rejected
+  test('1b. Invalid USN format is rejected with 400 error', async () => {
+    const payload = {
+      name: 'Bad USN Student',
+      email: 'badusn@sode-edu.in',
+      password: 'Password@123',
+      usn: 'INVALID_USN_XYZ',
+      photo_url: 'https://example.com/photo.jpg',
+    };
+
+    await expect(authService.register(payload)).rejects.toMatchObject({
+      message: expect.stringContaining('Invalid USN format'),
+      statusCode: 400,
+    });
+
+    expect(supabaseAdmin.auth.signUp).not.toHaveBeenCalled();
+    expect(db.createUser).not.toHaveBeenCalled();
+    expect(db.linkAuthId).not.toHaveBeenCalled();
   });
 
   // 2. Existing student with auth_id NULL
@@ -129,7 +118,7 @@ describe('Student Account Linking & Registration Flow', () => {
       auth_id: null,
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       dept_id: 1,
       year_of_study: null,
@@ -159,21 +148,21 @@ describe('Student Account Linking & Registration Flow', () => {
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS042',
+      usn: '4MW24AD042',
       year_of_study: 3,
       photo_url: 'https://example.com/rohit.jpg',
     };
 
     const result = await authService.register(payload);
 
-    expect(db.getUserByEmail).toHaveBeenCalledWith('rohit.cs@sode-edu.in');
+    expect(db.getUserByUsn).toHaveBeenCalledWith('4MW24AD042');
     expect(supabaseAdmin.auth.signUp).toHaveBeenCalledWith({
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
       options: {
         data: {
           name: 'Rohit Kamath',
-          usn: '4SU22CS042',
+          usn: '4MW24AD042',
           role: ROLES.STUDENT,
         },
       },
@@ -190,25 +179,23 @@ describe('Student Account Linking & Registration Flow', () => {
 
   // 3. Existing student with auth_id already linked
   test('3. Existing student with auth_id already linked rejects duplicate registration with 409', async () => {
-    db.getUserByEmail.mockResolvedValue({
+    const student = {
       user_id: 42,
       auth_id: 'already-existing-auth-id',
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: true,
-    });
-    db.getUserByUsn.mockResolvedValue({
-      user_id: 42,
-      usn_or_emp_id: '4SU22CS042',
-    });
+    };
+    db.getUserByEmail.mockResolvedValue(student);
+    db.getUserByUsn.mockResolvedValue(student);
 
     const payload = {
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS042',
+      usn: '4MW24AD042',
       photo_url: 'https://example.com/photo.jpg',
     };
 
@@ -223,29 +210,29 @@ describe('Student Account Linking & Registration Flow', () => {
     expect(db.linkAuthId).not.toHaveBeenCalled();
   });
 
-  // 4. Incorrect USN
-  test('4. Incorrect USN rejects account linking with 400', async () => {
-    db.getUserByEmail.mockResolvedValue({
+  // 4. Mismatched email for registered USN
+  test('4. Mismatched email for registered USN rejects account linking with 400', async () => {
+    db.getUserByUsn.mockResolvedValue({
       user_id: 42,
       auth_id: null,
       name: 'Rohit Kamath',
-      email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      email: 'rohit.original@sode-edu.in',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: true,
     });
-    db.getUserByUsn.mockResolvedValue(null);
+    db.getUserByEmail.mockResolvedValue(null);
 
     const payload = {
       name: 'Rohit Kamath',
-      email: 'rohit.cs@sode-edu.in',
+      email: 'rohit.different@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS999', // Incorrect USN
+      usn: '4MW24AD042',
       photo_url: 'https://example.com/photo.jpg',
     };
 
     await expect(authService.register(payload)).rejects.toMatchObject({
-      message: expect.stringContaining('USN does not match'),
+      message: expect.stringContaining('USN is registered under a different institutional email address'),
       statusCode: 400,
     });
 
@@ -260,7 +247,7 @@ describe('Student Account Linking & Registration Flow', () => {
       auth_id: null,
       name: 'Deactivated Student',
       email: 'deactivated@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: false, // Inactive
     });
@@ -273,7 +260,7 @@ describe('Student Account Linking & Registration Flow', () => {
       name: 'Deactivated Student',
       email: 'deactivated@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS042',
+      usn: '4MW24AD042',
       photo_url: 'https://example.com/photo.jpg',
     };
 
@@ -288,18 +275,17 @@ describe('Student Account Linking & Registration Flow', () => {
 
   // 6. Duplicate registration
   test('6. Duplicate registration in Supabase Auth (empty identities) is rejected with 409', async () => {
-    db.getUserByEmail.mockResolvedValue({
+    const student = {
       user_id: 42,
       auth_id: null,
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: true,
-    });
-    db.getUserByUsn.mockResolvedValue({
-      user_id: 42,
-    });
+    };
+    db.getUserByEmail.mockResolvedValue(student);
+    db.getUserByUsn.mockResolvedValue(student);
 
     // Supabase Auth returns empty identities array when user already exists in auth.users
     supabaseAdmin.auth.signUp.mockResolvedValue({
@@ -313,7 +299,7 @@ describe('Student Account Linking & Registration Flow', () => {
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS042',
+      usn: '4MW24AD042',
       photo_url: 'https://example.com/photo.jpg',
     };
 
@@ -328,18 +314,17 @@ describe('Student Account Linking & Registration Flow', () => {
 
   // 7. Failed account linking cleans up orphaned Auth account
   test('7. Failed account linking cleans up orphaned Auth user and throws error', async () => {
-    db.getUserByEmail.mockResolvedValue({
+    const student = {
       user_id: 42,
       auth_id: null,
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: true,
-    });
-    db.getUserByUsn.mockResolvedValue({
-      user_id: 42,
-    });
+    };
+    db.getUserByEmail.mockResolvedValue(student);
+    db.getUserByUsn.mockResolvedValue(student);
 
     supabaseAdmin.auth.signUp.mockResolvedValue({
       data: {
@@ -361,7 +346,7 @@ describe('Student Account Linking & Registration Flow', () => {
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
-      usn: '4SU22CS042',
+      usn: '4MW24AD042',
       photo_url: 'https://example.com/photo.jpg',
     };
 
@@ -374,18 +359,17 @@ describe('Student Account Linking & Registration Flow', () => {
 
   // 8. Controller integration for registered vs claimed response message
   test('8. Controller returns 201 with informative linking message on successful claim', async () => {
-    db.getUserByEmail.mockResolvedValue({
+    const student = {
       user_id: 42,
       auth_id: null,
       name: 'Rohit Kamath',
       email: 'rohit.cs@sode-edu.in',
-      usn_or_emp_id: '4SU22CS042',
+      usn_or_emp_id: '4MW24AD042',
       role: ROLES.STUDENT,
       is_active: true,
-    });
-    db.getUserByUsn.mockResolvedValue({
-      user_id: 42,
-    });
+    };
+    db.getUserByEmail.mockResolvedValue(student);
+    db.getUserByUsn.mockResolvedValue(student);
 
     supabaseAdmin.auth.signUp.mockResolvedValue({
       data: {
@@ -406,7 +390,7 @@ describe('Student Account Linking & Registration Flow', () => {
         name: 'Rohit Kamath',
         email: 'rohit.cs@sode-edu.in',
         password: 'Password@123',
-        usn: '4SU22CS042',
+        usn: '4MW24AD042',
         photo_url: 'https://example.com/rohit.jpg',
       },
     });

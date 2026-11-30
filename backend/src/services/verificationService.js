@@ -113,8 +113,11 @@ const verificationService = {
     });
 
     if (error) {
-      // In offline/mock development mode, fallback to direct atomic record
-      if (userToken && typeof userToken === 'string' && userToken.startsWith('mock_token_')) {
+      // If RPC function is not yet deployed on Supabase or running with mock tokens, gracefully fallback to direct DB transaction
+      const isMissingRpc = error.code === 'PGRST202' || error.message?.includes('Could not find the function') || error.message?.includes('schema cache');
+      const isMockToken = userToken && typeof userToken === 'string' && userToken.startsWith('mock_token_');
+
+      if (isMissingRpc || isMockToken) {
         return await db.recordVerification({
           achievementId: Number(achievementId),
           verifiedBy: reviewerUser.user_id,

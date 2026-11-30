@@ -32,12 +32,12 @@ export const RegisterPage = () => {
       errs.fullName = 'Full Name is required.';
     }
 
-    // USN pattern check: e.g. 4SU26XX000
-    const usnRegex = /^4SU\d{2}[A-Z]{2}\d{3}$/i;
+    // USN pattern check: fixed 4MW, 2-digit year, AD branch, 3-digit roll
+    const usnRegex = /^4MW\d{2}AD\d{3}$/i;
     if (!formData.usn.trim()) {
       errs.usn = 'USN is required.';
     } else if (!usnRegex.test(formData.usn.trim())) {
-      errs.usn = 'Invalid USN. Must follow standard format (e.g., 4SU26XX000).';
+      errs.usn = 'Invalid USN. Must follow institutional format (e.g., 4MW24AD034).';
     }
 
     if (!formData.email.trim()) {
@@ -160,7 +160,7 @@ export const RegisterPage = () => {
                   type="text"
                   value={formData.usn}
                   onChange={(e) => setFormData({ ...formData, usn: e.target.value.toUpperCase() })}
-                  placeholder="e.g. 4SU26XX000"
+                  placeholder="e.g. 4MW24AD034"
                   className={`w-full px-3.5 py-2.5 text-xs bg-slate-50 border rounded-xl font-mono uppercase focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden transition ${
                     errors.usn ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
                   }`}

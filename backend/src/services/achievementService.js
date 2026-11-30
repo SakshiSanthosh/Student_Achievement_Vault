@@ -3,9 +3,10 @@
 const db = require('../integrations/supabase/db');
 const { ROLES } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
-const { resolveCategoryId } = require('../constants/categories');
+const { resolveCategoryId, resolveCategoryName } = require('../constants/categories');
 const { normalizeLevel } = require('../constants/levels');
 const { EDITABLE_FIELDS, validateUpdateAchievement } = require('../validators/achievementValidator');
+const logger = require('../utils/logger');
 
 const achievementService = {
   async getAchievements(filters = {}, user) {
@@ -20,7 +21,25 @@ const achievementService = {
       }
     }
 
-    return await db.getAchievements(queryFilters);
+    const list = await db.getAchievements(queryFilters);
+    return this.enrichAchievements(list);
+  },
+
+  enrichAchievements(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(ach => ({
+      ...ach,
+      category: ach.category || resolveCategoryName(ach.category_id),
+      type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+      certificate_url: ach.certificate_url || (ach.certificate_file_id ? `/api/v1/files/stream/${ach.certificate_file_id}` : null),
+      certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
+        ? ach.certificate_urls
+        : (ach.certificate_file_id ? [`/api/v1/files/stream/${ach.certificate_file_id}`] : []),
+      event_photo_url: ach.event_photo_url || (ach.stage_photo_file_id ? `/api/v1/files/stream/${ach.stage_photo_file_id}` : null),
+      additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
+        ? ach.additional_picture_urls
+        : (ach.stage_photo_file_id ? [`/api/v1/files/stream/${ach.stage_photo_file_id}`] : []),
+    }));
   },
 
   async getAchievementById(achievementId, user) {
@@ -32,11 +51,19 @@ const achievementService = {
       );
     }
 
+    let teamMembers = [];
+    if (ach.team_id && db.getTeamMembers) {
+      try {
+        teamMembers = (await db.getTeamMembers(ach.team_id)) || [];
+      } catch (e) {
+        logger.warn(`Failed to resolve team members for achievement ${achievementId}:`, e.message);
+      }
+    }
+
     if (user.role === ROLES.STUDENT) {
       if (ach.student_id !== user.user_id) {
         if (ach.team_id) {
-          const members = await db.getTeamMembers(ach.team_id);
-          const isMember = members.some(m => m.student_id === user.user_id);
+          const isMember = teamMembers.some(m => m.student_id === user.user_id);
           if (!isMember) {
             throw Object.assign(
               new Error('Access denied: You are not authorized to view this achievement.'),
@@ -52,7 +79,19 @@ const achievementService = {
       }
     }
 
-    return ach;
+    return {
+      ...ach,
+      category: ach.category || resolveCategoryName(ach.category_id),
+      type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+      members: teamMembers.length > 0 ? teamMembers.map(m => ({
+        user_id: m.student_id,
+        name: m.users?.name || '',
+        usn: m.users?.usn_or_emp_id || '',
+        email: m.users?.email || '',
+        photo_url: m.users?.photo_file_id ? `/api/v1/files/stream/${m.users.photo_file_id}` : null,
+        is_lead: m.student_id === ach.student_id,
+      })) : undefined,
+    };
   },
 
   async createAchievement(payload, user) {
@@ -81,6 +120,44 @@ const achievementService = {
     }
     if (!payload.achievement_date) {
       throw Object.assign(new Error('achievement_date is required.'), { statusCode: 400 });
+    }
+
+    // Server-Side Duplicate Prevention
+    const candidateParticipantIds = new Set();
+    candidateParticipantIds.add(user.user_id);
+
+    const proposedMemberIds = Array.isArray(payload.members)
+      ? payload.members.map(m => (typeof m === 'object' && m ? (m.user_id || m.id) : m)).filter(Boolean)
+      : (payload.member_ids || []);
+    proposedMemberIds.forEach(id => candidateParticipantIds.add(Number(id)));
+
+    if (db.findPotentialDuplicateAchievements) {
+      const potentialDuplicates = await db.findPotentialDuplicateAchievements(payload.title, payload.achievement_date);
+      if (potentialDuplicates && potentialDuplicates.length > 0) {
+        for (const existingAch of potentialDuplicates) {
+          const existingParticipantIds = new Set();
+          if (existingAch.student_id) existingParticipantIds.add(existingAch.student_id);
+
+          if (existingAch.team_id && db.getTeamMembers) {
+            try {
+              const teamMembers = await db.getTeamMembers(existingAch.team_id);
+              if (Array.isArray(teamMembers)) {
+                teamMembers.forEach(tm => existingParticipantIds.add(tm.student_id));
+              }
+            } catch (e) {
+              // fallback
+            }
+          }
+
+          const isDuplicate = [...candidateParticipantIds].some(id => existingParticipantIds.has(id));
+          if (isDuplicate) {
+            throw Object.assign(
+              new Error(`Duplicate submission detected: An achievement for "${existingAch.title}" on ${existingAch.achievement_date} has already been recorded for this student or team.`),
+              { statusCode: 409 }
+            );
+          }
+        }
+      }
     }
 
     // Handle Team creation and linking if payload represents a collaborative submission

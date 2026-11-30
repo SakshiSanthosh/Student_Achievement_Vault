@@ -1,18 +1,29 @@
 import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
 import { INITIAL_USERS, HOD_NAME, COORDINATOR_NAME, ADMIN_NAME, createAvatarSvg } from '../data/mockData';
+import { apiClient } from './apiClient';
 
 export const userService = {
   getUsers: () => {
-    let users = getFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS);
+    // 1. Trigger background sync with backend if online
+    apiClient.get('/users').then((serverUsers) => {
+      if (Array.isArray(serverUsers)) {
+        const normalized = serverUsers.map(u => ({
+          ...u,
+          role: u.role ? u.role.toUpperCase() : 'STUDENT',
+        }));
+        saveToStorage(STORAGE_KEYS.USERS, normalized);
+      }
+    }).catch(() => {
+      // Backend unavailable or unauthorized, keep local store
+    });
+
+    let users = getFromStorage(STORAGE_KEYS.USERS, null);
     let changed = false;
 
-    // Check if any initial user is missing
-    INITIAL_USERS.forEach(initUser => {
-      if (!users.some(u => u.user_id === initUser.user_id)) {
-        users.push(initUser);
-        changed = true;
-      }
-    });
+    if (!users) {
+      users = [...INITIAL_USERS];
+      changed = true;
+    }
 
     // Check if USR_FAC_01 needs name/photo update to Dr. Renita Sharon Monis
     users = users.map(u => {
@@ -67,7 +78,25 @@ export const userService = {
     return users.find(u => u.user_id === userId) || null;
   },
 
-  createUser: (userData) => {
+  createUser: async (userData) => {
+    try {
+      const serverUser = await apiClient.post('/users', userData);
+      if (serverUser) {
+        const mapped = {
+          ...serverUser,
+          role: serverUser.role ? serverUser.role.toUpperCase() : 'STUDENT',
+        };
+        const users = userService.getUsers();
+        const updated = [mapped, ...users.filter(u => u.user_id !== mapped.user_id)];
+        saveToStorage(STORAGE_KEYS.USERS, updated);
+        return mapped;
+      }
+    } catch (apiErr) {
+      if (apiErr.status && apiErr.status !== 0) {
+        throw new Error(apiErr.message || 'Failed to create user on server.');
+      }
+    }
+
     const users = userService.getUsers();
     const newUser = {
       user_id: `USR_${Date.now()}`,
@@ -80,7 +109,25 @@ export const userService = {
     return newUser;
   },
 
-  updateUser: (userId, updates) => {
+  updateUser: async (userId, updates) => {
+    try {
+      const serverUser = await apiClient.put(`/users/${userId}`, updates);
+      if (serverUser) {
+        const mapped = {
+          ...serverUser,
+          role: serverUser.role ? serverUser.role.toUpperCase() : 'STUDENT',
+        };
+        const users = userService.getUsers();
+        const updated = users.map(u => (u.user_id === userId ? mapped : u));
+        saveToStorage(STORAGE_KEYS.USERS, updated);
+        return mapped;
+      }
+    } catch (apiErr) {
+      if (apiErr.status && apiErr.status !== 0) {
+        throw new Error(apiErr.message || 'Failed to update user on server.');
+      }
+    }
+
     const users = userService.getUsers();
     const updated = users.map(u => (u.user_id === userId ? { ...u, ...updates } : u));
     saveToStorage(STORAGE_KEYS.USERS, updated);
@@ -93,7 +140,25 @@ export const userService = {
     return updated.find(u => u.user_id === userId);
   },
 
-  toggleUserStatus: (userId) => {
+  toggleUserStatus: async (userId) => {
+    try {
+      const serverUser = await apiClient.patch(`/users/${userId}/status`);
+      if (serverUser) {
+        const mapped = {
+          ...serverUser,
+          role: serverUser.role ? serverUser.role.toUpperCase() : 'STUDENT',
+        };
+        const users = userService.getUsers();
+        const updated = users.map(u => (u.user_id === userId ? mapped : u));
+        saveToStorage(STORAGE_KEYS.USERS, updated);
+        return mapped;
+      }
+    } catch (apiErr) {
+      if (apiErr.status && apiErr.status !== 0) {
+        throw new Error(apiErr.message || 'Failed to toggle user status on server.');
+      }
+    }
+
     const users = userService.getUsers();
     const updated = users.map(u => {
       if (u.user_id === userId) {
@@ -105,7 +170,18 @@ export const userService = {
     return updated.find(u => u.user_id === userId);
   },
 
-  adminResetPassword: (userId, newPassword = 'Password@123') => {
+  adminResetPassword: async (userId, newPassword = 'Password@123') => {
+    try {
+      const res = await apiClient.patch(`/users/${userId}/reset-password`, {
+        new_password: newPassword,
+      });
+      return { success: true, message: res?.message || `Password reset to: ${newPassword}` };
+    } catch (apiErr) {
+      if (apiErr.status && apiErr.status !== 0) {
+        throw new Error(apiErr.message || 'Failed to reset password on server.');
+      }
+    }
+
     const users = userService.getUsers();
     const user = users.find(u => u.user_id === userId);
     if (!user) throw new Error('User not found');

@@ -23,7 +23,14 @@ export const RoleGuard = ({ allowedRoles = [] }) => {
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+  const userRole = (user.role || '').toUpperCase();
+  const isAllowed =
+    allowedRoles.length === 0 ||
+    allowedRoles.some((r) => r.toUpperCase() === userRole) ||
+    (allowedRoles.includes('FACULTY') && userRole === 'COORDINATOR') ||
+    (allowedRoles.includes('COORDINATOR') && userRole === 'FACULTY');
+
+  if (!isAllowed) {
     return <ForbiddenPage requiredRoles={allowedRoles} currentRole={user.role} />;
   }
 

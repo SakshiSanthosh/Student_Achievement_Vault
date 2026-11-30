@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { userService } from '../../services/userService';
 import { HOD_NAME, COORDINATOR_NAME, ADMIN_NAME } from '../../data/mockData';
 import {
   Award,
@@ -78,7 +77,7 @@ const ROLE_CARDS = [
 ];
 
 export const LoginPage = () => {
-  const { login, loading } = useAuth();
+  const { login, logout, loading } = useAuth();
   const { success, error: toastError } = useToast();
   const navigate = useNavigate();
 
@@ -123,29 +122,24 @@ export const LoginPage = () => {
     }
 
     try {
-      const users = userService.getUsers();
-      const enteredEmail = email.trim().toLowerCase();
-
-      // Find user by entered email
-      const matchedUser = users.find(
-        (u) =>
-          u.email.toLowerCase() === enteredEmail ||
-          (activeRoleCard.authRole === 'FACULTY' && enteredEmail === 'faculty@sode-edu.in')
-      );
-
-      if (!matchedUser) {
-        setFormError('No account found with this email address.');
-        return;
-      }
+      const loggedIn = await login(email, password);
 
       // Enforce strict privilege boundary: credentials must belong to the selected role
-      if (matchedUser.role !== activeRoleCard.authRole) {
+      const userRole = (loggedIn.role || '').toUpperCase();
+      const targetRole = (activeRoleCard.authRole || '').toUpperCase();
+
+      const isRoleAllowed =
+        userRole === targetRole ||
+        (targetRole === 'FACULTY' && userRole === 'COORDINATOR') ||
+        (targetRole === 'COORDINATOR' && userRole === 'FACULTY');
+
+      if (!isRoleAllowed) {
+        logout();
         const article = ['Admin', 'HOD'].includes(activeRoleCard.title) ? 'an' : 'a';
         setFormError(`These credentials do not belong to ${article} ${activeRoleCard.title} account.`);
         return;
       }
 
-      const loggedIn = await login(email, password);
       success(`Welcome back, ${loggedIn.name}`);
       navigate(activeRoleCard.homePath);
     } catch (err) {

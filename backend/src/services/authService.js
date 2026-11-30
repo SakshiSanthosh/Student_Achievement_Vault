@@ -48,130 +48,176 @@ const authService = {
   },
 
   async register(studentData) {
-    const normalizedEmail = studentData.email.trim().toLowerCase();
-    const normalizedUsn = studentData.usn.trim().toUpperCase();
+    const normalizedEmail = (studentData.email || '').trim().toLowerCase();
+    const normalizedUsn = (studentData.usn || '').trim().toUpperCase();
 
-    // 1. Check if record already exists by email in public.users
-    const existing = await db.getUserByEmail(normalizedEmail);
-
-    // 2. Check if a different user already holds this USN (to prevent USN collision / identity mismatch)
-    const existingByUsn = db.getUserByUsn ? await db.getUserByUsn(normalizedUsn) : null;
-    if (existingByUsn && existing && existingByUsn.user_id !== existing.user_id) {
+    // 1. Format validation: fixed 4MW, 2-digit year, AD branch, 3-digit roll
+    const USN_PATTERN = /^4MW\d{2}AD\d{3}$/i;
+    if (!normalizedUsn || !USN_PATTERN.test(normalizedUsn)) {
       throw Object.assign(
-        new Error('Institutional record mismatch: USN is associated with another student account.'),
+        new Error('Invalid USN format. Must follow standard SMVITM format (e.g., 4MW24AD055).'),
         { statusCode: 400 }
       );
     }
-    if (existingByUsn && !existing) {
-      throw Object.assign(
-        new Error('A student record with this USN already exists with a different institutional email.'),
-        { statusCode: 400 }
-      );
-    }
+
+    // 2. Look up the institutional student record by USN
+    const studentRecord = db.getUserByUsn ? await db.getUserByUsn(normalizedUsn) : null;
+    const existingByEmail = await db.getUserByEmail(normalizedEmail);
 
     const authClient = supabaseAdmin || supabase;
     if (!authClient) {
       throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
     }
 
-    // 3. CASE A: Existing Student Record in public.users
-    if (existing) {
-      // 3.1. If already linked with auth_id, reject duplicate registration
-      if (existing.auth_id) {
-        throw Object.assign(
-          new Error('An account with this email address has already been registered. Please sign in instead.'),
-          { statusCode: 409 }
-        );
+    // 3. CASE A: USN not found in registered student records
+    if (!studentRecord) {
+      // If unprovisioned registration is explicitly enabled (e.g., fallback mode)
+      if (process.env.ALLOW_UNPROVISIONED_STUDENT_REGISTRATION === 'true') {
+        return this._createUnprovisionedStudent(studentData, normalizedEmail, normalizedUsn, authClient);
       }
 
-      // 3.2. Validate eligibility before creating credentials in Auth provider
-      if (!existing.is_active) {
-        throw Object.assign(
-          new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
-          { statusCode: 403 }
-        );
-      }
-
-      if (existing.role && existing.role !== ROLES.STUDENT) {
-        throw Object.assign(
-          new Error('Account registration is only available for student accounts.'),
-          { statusCode: 403 }
-        );
-      }
-
-      const existingUsn = (existing.usn_or_emp_id || '').trim().toUpperCase();
-      if (existingUsn && existingUsn !== normalizedUsn) {
-        throw Object.assign(
-          new Error('USN does not match institutional pre-provisioned records.'),
-          { statusCode: 400 }
-        );
-      }
-
-      // 3.3. Create Supabase Auth user
-      const { data: authData, error: authError } = await authClient.auth.signUp({
-        email: normalizedEmail,
-        password: studentData.password,
-        options: {
-          data: {
-            name: existing.name || studentData.name.trim(),
-            usn: normalizedUsn,
-            role: ROLES.STUDENT,
-          },
-        },
-      });
-
-      if (authError) {
-        logger.error('Supabase auth signup failed for existing student claim', authError);
-        throw Object.assign(
-          new Error(authError.message || 'Registration failed at authentication service.'),
-          { statusCode: authError.status || 400 }
-        );
-      }
-
-      if (authData.user?.identities && authData.user.identities.length === 0) {
-        throw Object.assign(
-          new Error('An authentication account with this email address already exists. Please sign in instead.'),
-          { statusCode: 409 }
-        );
-      }
-
-      const authId = authData.user?.id || null;
-      if (!authId) {
-        throw Object.assign(
-          new Error('Authentication provider did not return a valid user identity.'),
-          { statusCode: 500 }
-        );
-      }
-
-      // 3.4. Link newly created Auth ID to existing public.users record
-      let linkedUser;
-      try {
-        const additionalUpdates = {};
-        if (studentData.photo_file_id || studentData.photo_url) {
-          additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
-        }
-        if (studentData.year_of_study && !existing.year_of_study) {
-          additionalUpdates.year_of_study = Number(studentData.year_of_study);
-        }
-        linkedUser = await this.claimAccount(normalizedEmail, normalizedUsn, authId, additionalUpdates);
-      } catch (linkError) {
-        logger.error(`Failed to link auth_id ${authId} to existing student record`, linkError);
-        await this._cleanupOrphanedAuthUser(authId);
-        throw Object.assign(
-          new Error(linkError.message || 'Failed to link account to student record. Please try again.'),
-          { statusCode: linkError.statusCode || 500 }
-        );
-      }
-
-      return {
-        user: linkedUser,
-        session: authData.session || null,
-        requiresEmailVerification: !authData.session,
-        is_claimed: true,
-      };
+      throw Object.assign(
+        new Error('USN not found in registered student records. Please ensure your USN is correct, or contact the college administration to be added to the student roster.'),
+        { statusCode: 404 }
+      );
     }
 
-    // 4. CASE B: Brand-New Student Record (no record in public.users)
+    // 4. CASE B: Student record exists — enforce institutional rules
+    // 4.1. Check if already linked with auth_id (duplicate registration rejection)
+    if (studentRecord.auth_id) {
+      throw Object.assign(
+        new Error('This USN has already been registered. Please sign in instead.'),
+        { statusCode: 409 }
+      );
+    }
+
+    // 4.2. Validate eligibility before creating credentials in Auth provider
+    if (!studentRecord.is_active) {
+      throw Object.assign(
+        new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (studentRecord.role && studentRecord.role !== ROLES.STUDENT) {
+      throw Object.assign(
+        new Error('Account registration is only available for student accounts.'),
+        { statusCode: 403 }
+      );
+    }
+
+    // 4.3. Check email consistency
+    if (studentRecord.email && studentRecord.email.trim().toLowerCase() !== normalizedEmail) {
+      throw Object.assign(
+        new Error('USN is registered under a different institutional email address. Please contact administration.'),
+        { statusCode: 400 }
+      );
+    }
+
+    // If studentRecord had null email, ensure normalizedEmail is not claimed by another user
+    if (!studentRecord.email && existingByEmail && existingByEmail.user_id !== studentRecord.user_id) {
+      throw Object.assign(
+        new Error('An institutional account with this email address already exists.'),
+        { statusCode: 409 }
+      );
+    }
+
+    // 4.4. Create Supabase Auth user
+    const { data: authData, error: authError } = await authClient.auth.signUp({
+      email: normalizedEmail,
+      password: studentData.password,
+      options: {
+        data: {
+          name: studentRecord.name || studentData.name.trim(),
+          usn: normalizedUsn,
+          role: ROLES.STUDENT,
+        },
+      },
+    });
+
+    if (authError) {
+      logger.error('Supabase auth signup failed for existing student claim', authError);
+      throw Object.assign(
+        new Error(authError.message || 'Registration failed at authentication service.'),
+        { statusCode: authError.status || 400 }
+      );
+    }
+
+    if (authData.user?.identities && authData.user.identities.length === 0) {
+      throw Object.assign(
+        new Error('An authentication account with this email address already exists. Please sign in instead.'),
+        { statusCode: 409 }
+      );
+    }
+
+    const authId = authData.user?.id || null;
+    if (!authId) {
+      throw Object.assign(
+        new Error('Authentication provider did not return a valid user identity.'),
+        { statusCode: 500 }
+      );
+    }
+
+    // 4.5. Link newly created Auth ID to existing public.users record
+    let linkedUser;
+    try {
+      const additionalUpdates = {};
+      if (!studentRecord.email) {
+        additionalUpdates.email = normalizedEmail;
+      }
+      // 4.5. Upload mandatory profile photo to Supabase Storage if provided as Data URL
+      if (studentData.photo_url && studentData.photo_url.startsWith('data:image/')) {
+        try {
+          const matches = studentData.photo_url.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+          if (matches) {
+            const mimeType = matches[1];
+            const buffer = Buffer.from(matches[2], 'base64');
+            const ext = mimeType.split('/')[1] || 'jpg';
+            const storagePath = `students/profile_${studentRecord.user_id}_${Date.now()}.${ext}`;
+            const storageService = require('../integrations/supabase/storageService');
+            await storageService.uploadFile({
+              bucket: storageService.BUCKETS.PROFILE_PHOTOS,
+              path: storagePath,
+              buffer,
+              mimeType,
+              upsert: true,
+            });
+            const publicUrl = storageService.getPublicUrl(storageService.BUCKETS.PROFILE_PHOTOS, storagePath);
+            additionalUpdates.photo_file_id = publicUrl || storagePath;
+          }
+        } catch (uploadErr) {
+          logger.warn('Failed to upload profile photo to Supabase Storage, using fallback:', uploadErr);
+          additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
+        }
+      } else if (studentData.photo_file_id || studentData.photo_url) {
+        additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
+      }
+      if (studentData.year_of_study && !studentRecord.year_of_study) {
+        additionalUpdates.year_of_study = Number(studentData.year_of_study);
+      }
+      if (studentData.dept_id && !studentRecord.dept_id) {
+        additionalUpdates.dept_id = Number(studentData.dept_id);
+      }
+
+      linkedUser = await db.linkAuthId(studentRecord.user_id, authId, additionalUpdates);
+    } catch (linkError) {
+      logger.error(`Failed to link auth_id ${authId} to existing student record`, linkError);
+      await this._cleanupOrphanedAuthUser(authId);
+      throw Object.assign(
+        new Error(linkError.message || 'Failed to link account to student record. Please try again.'),
+        { statusCode: linkError.statusCode || 500 }
+      );
+    }
+
+    return {
+      user: linkedUser,
+      session: authData.session || null,
+      requiresEmailVerification: !authData.session,
+      is_claimed: true,
+    };
+  },
+
+  async _createUnprovisionedStudent(studentData, normalizedEmail, normalizedUsn, authClient) {
     const { data: authData, error: authError } = await authClient.auth.signUp({
       email: normalizedEmail,
       password: studentData.password,
@@ -252,10 +298,13 @@ const authService = {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedUsn = usn.trim().toUpperCase();
 
-    const candidate = await db.getUserByEmail(normalizedEmail);
+    let candidate = await db.getUserByEmail(normalizedEmail);
+    if (!candidate && db.getUserByUsn) {
+      candidate = await db.getUserByUsn(normalizedUsn);
+    }
     if (!candidate) {
       throw Object.assign(
-        new Error('No pre-provisioned student record found for this email.'),
+        new Error('USN not found in registered student records. Please ensure your USN is correct, or contact the college administration to be added to the student roster.'),
         { statusCode: 404 }
       );
     }

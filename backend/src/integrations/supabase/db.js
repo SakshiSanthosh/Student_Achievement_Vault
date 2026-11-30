@@ -177,16 +177,57 @@ const db = {
         organization_name, stage_photo_file_id
       `);
 
-    if (filters.student_id) query = query.eq('student_id', filters.student_id);
+    if (filters.student_id) {
+      let teamIds = [];
+      try {
+        const { data: memberTeams, error: memberErr } = await client()
+          .from('team_members')
+          .select('team_id')
+          .eq('student_id', filters.student_id);
+
+        if (!memberErr && Array.isArray(memberTeams) && memberTeams.length > 0) {
+          teamIds = memberTeams.map(m => m.team_id).filter(Boolean);
+        }
+      } catch (err) {
+        logger.warn('Failed to resolve team memberships in getAchievements:', err.message);
+      }
+
+      if (teamIds.length > 0) {
+        query = query.or(`student_id.eq.${filters.student_id},team_id.in.(${teamIds.join(',')})`);
+      } else {
+        query = query.eq('student_id', filters.student_id);
+      }
+    }
+
     if (filters.category_id) query = query.eq('category_id', filters.category_id);
     if (filters.status) query = query.eq('status', filters.status);
     if (filters.level) query = query.eq('level', filters.level);
     if (filters.team_id) query = query.eq('team_id', filters.team_id);
 
+    if (filters.limit) query = query.limit(Number(filters.limit));
+    if (filters.offset !== undefined) query = query.range(Number(filters.offset), Number(filters.offset) + (Number(filters.limit) || 50) - 1);
+
     const { data, error } = await query.order('achievement_id', { ascending: false });
     if (error) {
       logger.error('Error fetching achievements', error);
       throw error;
+    }
+    return data || [];
+  },
+
+  async findPotentialDuplicateAchievements(title, achievementDate) {
+    if (!client()) return [];
+    const normalizedTitle = (title || '').trim();
+    const { data, error } = await client()
+      .from('achievements')
+      .select('achievement_id, student_id, title, achievement_date, team_id, status')
+      .eq('achievement_date', achievementDate)
+      .ilike('title', normalizedTitle)
+      .neq('status', 'Rejected');
+
+    if (error) {
+      logger.warn('Error querying potential duplicates', error);
+      return [];
     }
     return data || [];
   },

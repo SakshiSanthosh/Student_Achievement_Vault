@@ -5,7 +5,7 @@ const router = Router();
 const ctrl = require('../controllers/categoryController');
 const { authenticate } = require('../middleware/auth');
 
-// GET /api/v1/categories — public list (must be logged in)
-router.get('/', authenticate, ctrl.getCategories);
+// GET /api/v1/categories — public list
+router.get('/', ctrl.getCategories);
 
 module.exports = router;

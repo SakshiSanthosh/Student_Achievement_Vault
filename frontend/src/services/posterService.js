@@ -1,10 +1,22 @@
 import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
 import { INITIAL_POSTERS, COORDINATOR_NAME } from '../data/mockData';
+import { apiClient } from './apiClient';
 
 export const posterService = {
   getPosters: () => {
-    let posters = getFromStorage(STORAGE_KEYS.POSTERS, INITIAL_POSTERS);
+    // Sync with live backend posters
+    apiClient.get('/posters').then((serverPosters) => {
+      if (Array.isArray(serverPosters)) {
+        saveToStorage(STORAGE_KEYS.POSTERS, serverPosters);
+      }
+    }).catch(() => {});
+
+    let posters = getFromStorage(STORAGE_KEYS.POSTERS, null);
     let changed = false;
+    if (posters === null) {
+      posters = [...INITIAL_POSTERS];
+      changed = true;
+    }
     posters = posters.map(p => {
       if (p.faculty_name === 'Prof. Sandesh Kumar' || p.generated_by === 'USR_FAC_01') {
         if (p.faculty_name !== COORDINATOR_NAME) {
@@ -22,17 +34,28 @@ export const posterService = {
 
   getPosterById: (posterId) => {
     const list = posterService.getPosters();
-    return list.find(p => p.poster_id === posterId) || null;
+    return list.find(p => p.poster_id === posterId || String(p.poster_id) === String(posterId)) || null;
   },
 
   getPosterByAchievementId: (achievementId) => {
     const list = posterService.getPosters();
-    return list.find(p => p.achievement_id === achievementId) || null;
+    return list.find(p => p.achievement_id === achievementId || String(p.achievement_id) === String(achievementId)) || null;
   },
 
   savePoster: (posterData, facultyUser) => {
     const list = posterService.getPosters();
     const now = new Date().toISOString();
+
+    // Trigger live API save
+    if (posterData.poster_id && !String(posterData.poster_id).startsWith('PST_')) {
+      apiClient.put(`/posters/${posterData.poster_id}`, posterData).catch(err => {
+        console.warn('Live poster update notice:', err.message);
+      });
+    } else {
+      apiClient.post('/posters', posterData).catch(err => {
+        console.warn('Live poster create notice:', err.message);
+      });
+    }
 
     if (posterData.poster_id) {
       // Update existing
@@ -68,8 +91,15 @@ export const posterService = {
   },
 
   deletePoster: (posterId) => {
+    // Sync deletion to live backend
+    if (!String(posterId).startsWith('PST_')) {
+      apiClient.delete(`/posters/${posterId}`).catch(err => {
+        console.warn('Live poster delete notice:', err.message);
+      });
+    }
+
     const list = posterService.getPosters();
-    const updated = list.filter(p => p.poster_id !== posterId);
+    const updated = list.filter(p => p.poster_id !== posterId && String(p.poster_id) !== String(posterId));
     saveToStorage(STORAGE_KEYS.POSTERS, updated);
     return true;
   },

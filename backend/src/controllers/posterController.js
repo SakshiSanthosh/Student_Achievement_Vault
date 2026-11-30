@@ -110,6 +110,27 @@ const posterController = {
       next(err);
     }
   },
+
+  /**
+   * POST /api/v1/posters/:id/email
+   * Body: { to, cc?, subject?, message?, includeLink?, sendCopy? }
+   */
+  async sendPosterEmail(req, res, next) {
+    try {
+      const posterId = Number(req.params.id);
+      if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+
+      const emailService = require('../services/emailService');
+      const result = await emailService.sendPosterEmail({
+        posterId,
+        ...req.body,
+      }, req.user);
+
+      successResponse(res, result, 200, result.message);
+    } catch (err) {
+      next(err);
+    }
+  },
 };
 
 module.exports = posterController;

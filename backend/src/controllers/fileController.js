@@ -23,7 +23,7 @@ const fileController = {
         await db.updateAchievement(achievementId, { certificate_file_id: result.fileId });
       }
 
-      successResponse(res, result, 201);
+      successResponse(res, result, 'Uploaded successfully.', 201);
     } catch (err) {
       next(err);
     }
@@ -46,7 +46,7 @@ const fileController = {
         await db.updateAchievement(achievementId, { stage_photo_file_id: result.fileId });
       }
 
-      successResponse(res, result, 201);
+      successResponse(res, result, 'Uploaded successfully.', 201);
     } catch (err) {
       next(err);
     }
@@ -67,30 +67,7 @@ const fileController = {
         await db.updateUser(req.user.user_id, { photo_file_id: result.fileId });
       }
 
-      successResponse(res, result, 201);
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  /**
-   * POST /api/v1/files/event-photo
-   * Multipart: file field = 'file'
-   * Body (optional): achievement_id
-   */
-  async uploadEventPhoto(req, res, next) {
-    try {
-      if (!req.file) return errorResponse(res, 'No file uploaded. Use multipart/form-data with field "file".', 400);
-
-      const achievementId = req.body.achievement_id ? Number(req.body.achievement_id) : null;
-      const result = await fileService.uploadEventPhoto(req.file, req.user, { achievementId });
-
-      // Optionally bind stage_photo_file_id to the achievement
-      if (achievementId && result.fileId) {
-        await db.updateAchievement(achievementId, { stage_photo_file_id: result.fileId });
-      }
-
-      successResponse(res, result, 201);
+      successResponse(res, result, 'Uploaded successfully.', 201);
     } catch (err) {
       next(err);
     }
@@ -114,30 +91,7 @@ const fileController = {
         await db.updatePoster(posterId, { poster_file_id: result.fileId });
       }
 
-      successResponse(res, result, 201);
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  /**
-   * POST /api/v1/files/event-photo
-   * Multipart: file field = 'file'
-   * Body (optional): achievement_id
-   */
-  async uploadEventPhoto(req, res, next) {
-    try {
-      if (!req.file) return errorResponse(res, 'No file uploaded. Use multipart/form-data with field "file".', 400);
-
-      const achievementId = req.body.achievement_id ? Number(req.body.achievement_id) : null;
-      const result = await fileService.uploadEventPhoto(req.file, req.user, { achievementId });
-
-      // Optionally bind stage_photo_file_id to the achievement
-      if (achievementId && result.fileId) {
-        await db.updateAchievement(achievementId, { stage_photo_file_id: result.fileId });
-      }
-
-      successResponse(res, result, 201);
+      successResponse(res, result, 'Uploaded successfully.', 201);
     } catch (err) {
       next(err);
     }

@@ -1,19 +1,32 @@
 import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
 import { INITIAL_ACHIEVEMENTS, INITIAL_TEAM_ACHIEVEMENTS, INITIAL_VERIFICATIONS, COORDINATOR_NAME } from '../data/mockData';
+import { apiClient } from './apiClient';
 
 export const achievementService = {
   getAchievements: (filters = {}) => {
-    let list = getFromStorage(STORAGE_KEYS.ACHIEVEMENTS, INITIAL_ACHIEVEMENTS);
+    // Background sync with live API
+    apiClient.get('/achievements').then((serverAchs) => {
+      if (Array.isArray(serverAchs)) {
+        saveToStorage(STORAGE_KEYS.ACHIEVEMENTS, serverAchs);
+      }
+    }).catch(() => {
+      // offline fallback
+    });
+
+    let list = getFromStorage(STORAGE_KEYS.ACHIEVEMENTS, null);
     let changed = false;
 
-    // Ensure all initial team achievements exist in persistent storage
-    if (Array.isArray(INITIAL_TEAM_ACHIEVEMENTS)) {
-      INITIAL_TEAM_ACHIEVEMENTS.forEach(teamAch => {
-        if (!list.some(a => a.achievement_id === teamAch.achievement_id)) {
-          list.push(teamAch);
-          changed = true;
-        }
-      });
+    if (!list) {
+      list = [...INITIAL_ACHIEVEMENTS];
+      // Ensure all initial team achievements exist in persistent storage on first run
+      if (Array.isArray(INITIAL_TEAM_ACHIEVEMENTS)) {
+        INITIAL_TEAM_ACHIEVEMENTS.forEach(teamAch => {
+          if (!list.some(a => a.achievement_id === teamAch.achievement_id)) {
+            list.push(teamAch);
+          }
+        });
+      }
+      changed = true;
     }
 
     // Backfill standard properties for legacy individual records if missing
@@ -155,7 +168,7 @@ export const achievementService = {
     return achievementService.getAchievements({ student_id: studentId });
   },
 
-  addAchievement: (achievementData, studentUser) => {
+  addAchievement: async (achievementData, studentUser) => {
     const list = getFromStorage(STORAGE_KEYS.ACHIEVEMENTS, INITIAL_ACHIEVEMENTS);
     const newId = `ACH_${new Date().getFullYear()}_${Date.now().toString().slice(-4)}`;
     const isTeam = achievementData.type === 'Team';
@@ -201,7 +214,7 @@ export const achievementService = {
       ? achievementData.additional_picture_urls
       : (achievementData.event_photo_url ? [achievementData.event_photo_url] : []);
 
-    const newRecord = {
+    let newRecord = {
       achievement_id: newId,
       type: isTeam ? 'Team' : 'Individual',
       team_name: isTeam ? (achievementData.team_name || '') : '',
@@ -227,39 +240,86 @@ export const achievementService = {
       submitted_at: new Date().toISOString(),
     };
 
+    // Await live backend API creation to obtain real database integer ID
+    try {
+      const serverRes = await apiClient.post('/achievements', {
+        title: achievementData.title,
+        category: achievementData.category,
+        level: achievementData.level,
+        position: achievementData.position,
+        achievement_date: achievementData.achievement_date,
+        description: achievementData.description,
+        type: achievementData.type,
+        team_name: achievementData.team_name,
+        members: achievementData.members,
+        certificate_url: certUrls[0] || null,
+        event_photo_url: addPicUrls[0] || null,
+      });
+
+      if (serverRes && (serverRes.achievement_id || (serverRes.achievement && serverRes.achievement.achievement_id))) {
+        const realAch = serverRes.achievement || serverRes;
+        newRecord = {
+          ...newRecord,
+          ...realAch,
+          achievement_id: realAch.achievement_id,
+        };
+      }
+    } catch (err) {
+      console.warn('Live API sync notice:', err.message);
+    }
+
     const updated = [newRecord, ...list];
     saveToStorage(STORAGE_KEYS.ACHIEVEMENTS, updated);
     return newRecord;
   },
 
-  resubmitAchievement: (id, updatedData) => {
+  resubmitAchievement: async (id, updatedData) => {
     const list = getFromStorage(STORAGE_KEYS.ACHIEVEMENTS, INITIAL_ACHIEVEMENTS);
+    let updatedRecord = null;
+    const certUrls = Array.isArray(updatedData.certificate_urls) && updatedData.certificate_urls.length > 0
+      ? updatedData.certificate_urls
+      : (updatedData.certificate_url ? [updatedData.certificate_url] : []);
+
+    const addPicUrls = Array.isArray(updatedData.additional_picture_urls)
+      ? updatedData.additional_picture_urls
+      : (updatedData.event_photo_url ? [updatedData.event_photo_url] : []);
+
+    // Synchronize with live backend resubmit if valid ID
+    try {
+      if (typeof id === 'number' || (typeof id === 'string' && /^\d+$/.test(id))) {
+        const serverRes = await apiClient.post(`/achievements/${id}/resubmit`, updatedData);
+        if (serverRes) {
+          updatedRecord = serverRes;
+        }
+      }
+    } catch (err) {
+      console.warn('Live API resubmit sync notice:', err.message);
+    }
+
     const updated = list.map(item => {
       if (item.achievement_id === id) {
-        const certUrls = Array.isArray(updatedData.certificate_urls) && updatedData.certificate_urls.length > 0
-          ? updatedData.certificate_urls
-          : (updatedData.certificate_url ? [updatedData.certificate_url] : (item.certificate_urls || [item.certificate_url]));
+        const itemCertUrls = certUrls.length > 0 ? certUrls : (item.certificate_urls || [item.certificate_url]);
+        const itemAddPicUrls = addPicUrls.length > 0 ? addPicUrls : (item.additional_picture_urls || []);
 
-        const addPicUrls = Array.isArray(updatedData.additional_picture_urls)
-          ? updatedData.additional_picture_urls
-          : (updatedData.event_photo_url ? [updatedData.event_photo_url] : (item.additional_picture_urls || []));
-
-        return {
+        const merged = {
           ...item,
           ...updatedData,
-          certificate_urls: certUrls,
-          certificate_url: certUrls[0] || updatedData.certificate_url || item.certificate_url,
-          additional_picture_urls: addPicUrls,
-          event_photo_url: addPicUrls[0] || updatedData.event_photo_url || item.event_photo_url || null,
+          ...(updatedRecord || {}),
+          certificate_urls: itemCertUrls,
+          certificate_url: itemCertUrls[0] || updatedData.certificate_url || item.certificate_url,
+          additional_picture_urls: itemAddPicUrls,
+          event_photo_url: itemAddPicUrls[0] || updatedData.event_photo_url || item.event_photo_url || null,
           status: 'Pending',
           resubmitted_at: new Date().toISOString(),
         };
+        updatedRecord = merged;
+        return merged;
       }
       return item;
     });
 
     saveToStorage(STORAGE_KEYS.ACHIEVEMENTS, updated);
-    return updated.find(a => a.achievement_id === id);
+    return updatedRecord || updated.find(a => a.achievement_id === id);
   },
 
   verifyAchievement: (achievementId, facultyUser, decision, remarks) => {
@@ -301,6 +361,14 @@ export const achievementService = {
       ...verifications.filter(v => v.achievement_id !== achievementId),
     ];
     saveToStorage(STORAGE_KEYS.VERIFICATIONS, updatedVerifications);
+
+    // Forward verification decision to backend atomic RPC
+    apiClient.post(`/verification/${achievementId}/decide`, {
+      decision,
+      remarks: remarks ? remarks.trim() : (decision === 'Verified' ? 'Approved by coordinator.' : ''),
+    }).catch(err => {
+      console.warn('Live RPC verification sync notice:', err.message);
+    });
 
     return {
       achievement: updatedAchievements.find(a => a.achievement_id === achievementId),

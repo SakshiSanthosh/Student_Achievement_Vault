@@ -690,10 +690,10 @@ export const AddAchievementPage = () => {
       };
 
       if (isEditMode && editId) {
-        achievementService.resubmitAchievement(editId, payload);
+        await achievementService.resubmitAchievement(editId, payload);
         success('Achievement re-submitted successfully! Status is now Pending verification.');
       } else {
-        achievementService.addAchievement(payload, user);
+        await achievementService.addAchievement(payload, user);
         success('Achievement submitted successfully! Status is now Pending verification.');
       }
 

@@ -48,10 +48,20 @@ export const CertificateViewer = ({
   const activeUrl = activeCert?.url || '';
   const activeName = activeCert?.name || certificateName;
 
+  const driveMatch =
+    typeof activeUrl === 'string'
+      ? activeUrl.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([^/&?#]+)/i)
+      : null;
+  const isDriveLink = Boolean(driveMatch);
+  const displayUrl = isDriveLink
+    ? `https://drive.google.com/file/d/${driveMatch[1]}/preview`
+    : activeUrl;
+
   const isPdf =
     typeof activeUrl === 'string' &&
-    (activeUrl.toLowerCase().endsWith('.pdf') ||
+    (activeUrl.split('?')[0].toLowerCase().endsWith('.pdf') ||
      activeUrl.startsWith('data:application/pdf'));
+  const renderInFrame = isPdf || isDriveLink;
 
   const handleZoomIn = () => setScale(prev => Math.min(prev + 0.25, 2.5));
   const handleZoomOut = () => setScale(prev => Math.max(prev - 0.25, 0.5));
@@ -146,7 +156,7 @@ export const CertificateViewer = ({
 
         {/* Action Controls */}
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          {!isPdf && (
+          {!renderInFrame && (
             <>
               <button
                 type="button"
@@ -252,17 +262,29 @@ export const CertificateViewer = ({
       )}
 
       {/* Main Canvas / Viewer Frame */}
-      <div className="relative flex-1 min-h-[380px] max-h-[600px] overflow-auto flex items-center justify-center p-4 bg-slate-950/50">
-        {isPdf ? (
-          <iframe
-            src={activeUrl}
-            title={title}
-            className="w-full h-[520px] rounded-lg border-0 bg-white"
-          />
+      <div className="relative flex-1 min-h-[380px] max-h-[600px] overflow-auto flex flex-col items-center justify-center p-4 bg-slate-950/50 gap-3">
+        {renderInFrame ? (
+          <>
+            <iframe
+              src={displayUrl}
+              title={title}
+              className="w-full h-[500px] rounded-lg border-0 bg-white"
+            />
+            {isDriveLink && (
+              <a
+                href={activeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline"
+              >
+                Open Google Drive Document in New Tab
+              </a>
+            )}
+          </>
         ) : (
           <div className="flex items-center justify-center transition-transform duration-200">
             <img
-              src={activeUrl}
+              src={displayUrl}
               alt={`${studentName} - ${title}`}
               style={{
                 transform: `scale(${scale}) rotate(${rotation}deg)`,

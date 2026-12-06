@@ -23,11 +23,17 @@ export const StudentDashboard = () => {
   const [achievements, setAchievements] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const loadData = () => {
+  const loadData = async () => {
     if (!user) return;
-    const list = achievementService.getAchievementsByStudent(user.user_id);
-    setAchievements(list);
-    setLoading(false);
+    try {
+      const list = await achievementService.getAchievementsByStudent(user.user_id);
+      setAchievements(Array.isArray(list) ? list : []);
+    } catch (err) {
+      console.error('Failed to load student achievements:', err);
+      setAchievements([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -157,11 +163,11 @@ export const StudentDashboard = () => {
                       {item.title}
                     </h4>
                     <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
-                      <span className="font-semibold text-slate-700">{item.category}</span>
+                      <span className="font-semibold text-slate-700">{item.category || 'Other'}</span>
                       <span>•</span>
-                      <span>{item.level} Level</span>
+                      <span>{item.level ? `${item.level} Level` : 'Level N/A'}</span>
                       <span>•</span>
-                      <span className="text-maroon-700 font-medium">{item.position}</span>
+                      <span className="text-maroon-700 font-medium">{item.position || 'Participant'}</span>
                       {item.type === 'Team' && (
                         <>
                           <span>•</span>
@@ -173,7 +179,7 @@ export const StudentDashboard = () => {
                       <span>•</span>
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3 h-3 text-slate-400" />
-                        {item.achievement_date}
+                        {item.achievement_date || 'Date N/A'}
                       </span>
                     </div>
                   </div>

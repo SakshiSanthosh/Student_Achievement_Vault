@@ -1,8 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
-import { HOD_NAME } from '../../data/mockData';
 import {
   Award,
   ShieldCheck,
@@ -18,20 +16,17 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-export const LandingPage = () => {
-  const { demoLogin, isAuthenticated, role } = useAuth();
-  const { success } = useToast();
-  const navigate = useNavigate();
+function resolveDashboardPath(role) {
+  const normalized = (role || '').toUpperCase();
+  if (normalized === 'ADMIN') return '/admin/dashboard';
+  if (normalized === 'HOD') return '/hod/dashboard';
+  if (normalized === 'FACULTY' || normalized === 'COORDINATOR') return '/faculty/dashboard';
+  return '/student/dashboard';
+}
 
-  const handleDemoAccess = (targetRole) => {
-    demoLogin(targetRole);
-    const displayLabel = targetRole === 'FACULTY' ? 'COORDINATOR' : targetRole;
-    success(`Logged in as Demo ${displayLabel}`);
-    if (targetRole === 'STUDENT') navigate('/student/dashboard');
-    else if (targetRole === 'FACULTY') navigate('/faculty/dashboard');
-    else if (targetRole === 'HOD') navigate('/hod/reports');
-    else if (targetRole === 'ADMIN') navigate('/admin/dashboard');
-  };
+export const LandingPage = () => {
+  const { isAuthenticated, role } = useAuth();
+  const navigate = useNavigate();
 
   return (
     <div className="min-h-screen bg-surface flex flex-col selection:bg-maroon-100 selection:text-maroon-900">
@@ -73,7 +68,7 @@ export const LandingPage = () => {
           <div className="flex items-center gap-3">
             {isAuthenticated ? (
               <button
-                onClick={() => navigate(`/${role.toLowerCase()}/dashboard`)}
+                onClick={() => navigate(resolveDashboardPath(role))}
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-md transition"
               >
                 <span>Go to Dashboard</span>
@@ -135,91 +130,6 @@ export const LandingPage = () => {
                 <span>Sign In</span>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </Link>
-            </div>
-          </div>
-
-          {/* Quick Demo Launchpad Banner */}
-          <div className="mt-14 max-w-4xl mx-auto bg-white border border-slate-200 rounded-3xl p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 font-display">
-                  <Sparkles className="w-4 h-4 text-maroon-700" />
-                  <span>Interactive Evaluator Launchpad (Instant Persona Access)</span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Select a role below to simulate the complete ecosystem with local mock state
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* Student */}
-              <div
-                onClick={() => handleDemoAccess('STUDENT')}
-                className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-emerald-50/30 hover:border-emerald-300 transition-all cursor-pointer group"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    STUDENT
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-700 transition" />
-                </div>
-                <h4 className="text-xs font-bold text-slate-900">Ananya Rao (4SU22CS001)</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                  Upload certificates, track status, download own documents. No poster access.
-                </p>
-              </div>
-
-              {/* Coordinator */}
-              <div
-                onClick={() => handleDemoAccess('FACULTY')}
-                className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-maroon-50/30 hover:border-maroon-300 transition-all cursor-pointer group"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-maroon-100 text-maroon-800 border border-maroon-200">
-                    COORDINATOR
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-maroon-700 transition" />
-                </div>
-                <h4 className="text-xs font-bold text-slate-900">Dr. Renita Sharon Monis</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                  Verify queue, live canvas poster studio, template manager, and Excel/PDF reports.
-                </p>
-              </div>
-
-              {/* HOD */}
-              <div
-                onClick={() => handleDemoAccess('HOD')}
-                className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-blue-50/30 hover:border-blue-300 transition-all cursor-pointer group"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                    HOD
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition" />
-                </div>
-                <h4 className="text-xs font-bold text-slate-900">{HOD_NAME}</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                  Filter institutional reports, inspect read-only data, and download PDF/Excel reports.
-                </p>
-              </div>
-
-              {/* Admin */}
-              <div
-                onClick={() => handleDemoAccess('ADMIN')}
-                className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-purple-50/30 hover:border-purple-300 transition-all cursor-pointer group"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
-                    ADMIN
-                  </span>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-700 transition" />
-                </div>
-                <h4 className="text-xs font-bold text-slate-900">Dr. Nagaraj Bhat</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                  Manage accounts, grant roles, toggle active status. Zero poster/verification access.
-                </p>
-              </div>
             </div>
           </div>
         </div>

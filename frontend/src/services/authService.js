@@ -23,7 +23,18 @@ export const authService = {
     });
 
     if (authError || !authData?.session) {
-      throw new Error(authError?.message || 'Invalid email or password.');
+      const msg = authError?.message || 'Invalid email or password.';
+      const isUnconfirmed =
+        authError?.code === 'email_not_confirmed' ||
+        /email not confirmed|not verified|confirm your email/i.test(msg);
+      if (isUnconfirmed) {
+        const err = new Error(
+          'Your institutional email is not verified yet. Check your inbox/spam folder or resend the confirmation email.'
+        );
+        err.code = 'EMAIL_NOT_CONFIRMED';
+        throw err;
+      }
+      throw new Error(msg);
     }
 
     // 2. Persist Supabase access token in apiClient
@@ -79,10 +90,10 @@ export const authService = {
     const normalizedUsn = (studentData.usn || '').trim().toUpperCase();
     const normalizedEmail = (studentData.email || '').trim().toLowerCase();
 
-    // 2. Strict SMVITM USN validation
-    const usnPattern = /^4MW\d{2}AD\d{3}$/i;
+    // 2. Strict SMVITM USN validation (supports AI, AD, EC, CS and all SMVITM B.E. branches)
+    const usnPattern = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
     if (!usnPattern.test(normalizedUsn)) {
-      throw new Error('Valid SMVITM USN is required (e.g., 4MW24AD034).');
+      throw new Error('Valid SMVITM USN is required (e.g., 4MW24AD055, 4MW23AI006, 4MW24EC054, 4MW24CS091).');
     }
 
     // 3. Dispatch to backend registration & claiming endpoint
@@ -100,33 +111,53 @@ export const authService = {
     const result = await apiClient.post('/auth/register', payload);
 
     // 4. Extract token if returned by backend
-    if (result?.token) {
-      setAuthToken(result.token);
-    } else if (result?.session?.access_token) {
-      setAuthToken(result.session.access_token);
+    let activeToken = result?.token || result?.session?.access_token || null;
+    if (activeToken) {
+      setAuthToken(activeToken);
     }
 
-    // 5. Establish Supabase client session
-    try {
-      const { data: signInData } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: studentData.password,
-      });
-      if (signInData?.session?.access_token) {
-        setAuthToken(signInData.session.access_token);
+    // 5. Establish Supabase client session if not pending email confirmation
+    if (!result?.requiresEmailVerification) {
+      try {
+        const { data: signInData } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: studentData.password,
+        });
+        if (signInData?.session?.access_token) {
+          activeToken = signInData.session.access_token;
+          setAuthToken(activeToken);
+        }
+      } catch (e) {
+        // Session may already be active or email confirmation pending
       }
-    } catch (e) {
-      // Session may already be active or email confirmation pending
     }
 
     const claimedUser = result?.user || result;
+    const requiresEmailVerification = Boolean(result?.requiresEmailVerification && !activeToken);
     const normalizedUser = {
       ...claimedUser,
       role: claimedUser?.role ? claimedUser.role.toUpperCase() : 'STUDENT',
+      requiresEmailVerification,
+      verificationMessage: requiresEmailVerification
+        ? 'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.'
+        : null,
     };
 
-    saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
+    if (!normalizedUser.requiresEmailVerification) {
+      saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
+    }
     return normalizedUser;
+  },
+
+  /**
+   * Resend institutional email confirmation link via backend
+   */
+  resendConfirmation: async (email) => {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
+      throw new Error('Please enter your registered institutional email address.');
+    }
+    return await apiClient.post('/auth/resend-confirmation', { email: normalizedEmail });
   },
 
   /**
@@ -223,12 +254,5 @@ export const authService = {
       throw new Error(error.message || 'Failed to update password.');
     }
     return { success: true, message: 'Password successfully reset. You may now log in.' };
-  },
-
-  /**
-   * Demo login stub (retained for backward compatibility, directs to real login)
-   */
-  demoLogin: () => {
-    throw new Error('Mock authentication is disabled. Please sign in with your institutional credentials.');
   },
 };

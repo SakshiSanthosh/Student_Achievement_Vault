@@ -92,9 +92,13 @@ export const SharePosterModal = ({ poster, isOpen, onClose }) => {
     setCopiedCaption(false);
     setViewMode('main');
 
-    // Pre-fill email state
-    const studentEmails = getPosterRecipientEmails(poster);
-    setRecipients(studentEmails);
+    // Pre-fill email state asynchronously
+    let cancelled = false;
+    Promise.resolve(getPosterRecipientEmails(poster)).then((studentEmails) => {
+      if (!cancelled && Array.isArray(studentEmails)) {
+        setRecipients(studentEmails);
+      }
+    }).catch(() => {});
     setEmailSubject(`Congratulations - ${poster?.edit_data?.title || 'Achievement'}`);
     setEmailMessage(defaultCap);
     setCcInput('');
@@ -103,6 +107,9 @@ export const SharePosterModal = ({ poster, isOpen, onClose }) => {
     setIsSendingEmail(false);
     setNewRecipientInput('');
     setEmailInputError('');
+    return () => {
+      cancelled = true;
+    };
   }, [poster?.poster_id, isOpen]);
 
   const shareLink = poster ? getShareLink(poster.poster_id) : '';

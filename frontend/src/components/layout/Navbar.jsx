@@ -2,54 +2,40 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { HOD_NAME } from '../../data/mockData';
 import {
   Menu,
   LogOut,
   User as UserIcon,
-  ShieldCheck,
   ChevronDown,
-  Sparkles,
   Award,
 } from 'lucide-react';
 
 export const Navbar = ({ onToggleSidebar }) => {
-  const { user, role, logout, demoLogin } = useAuth();
+  const { user, role, logout } = useAuth();
   const { success } = useToast();
   const navigate = useNavigate();
   const [profileOpen, setProfileOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     success('Logged out successfully');
     navigate('/login');
   };
 
-  const handleSwitchRole = (newRole) => {
-    demoLogin(newRole);
-    setSwitcherOpen(false);
-    const displayLabel = newRole === 'FACULTY' ? 'COORDINATOR' : newRole;
-    success(`Switched role to ${displayLabel}`);
-    if (newRole === 'STUDENT') navigate('/student/dashboard');
-    else if (newRole === 'FACULTY') navigate('/faculty/dashboard');
-    else if (newRole === 'HOD') navigate('/hod/reports');
-    else if (newRole === 'ADMIN') navigate('/admin/dashboard');
-  };
-
   const navigateHome = () => {
     if (role === 'STUDENT') navigate('/student/dashboard');
-    else if (role === 'FACULTY') navigate('/faculty/dashboard');
-    else if (role === 'HOD') navigate('/hod/reports');
+    else if (role === 'FACULTY' || role === 'COORDINATOR') navigate('/faculty/dashboard');
+    else if (role === 'HOD') navigate('/hod/dashboard');
     else if (role === 'ADMIN') navigate('/admin/dashboard');
     else navigate('/');
   };
 
-  const roleDisplay = role === 'FACULTY' ? 'COORDINATOR' : role;
+  const roleDisplay = role === 'FACULTY' || role === 'COORDINATOR' ? 'COORDINATOR' : role;
 
   const roleBadgeStyles = {
     STUDENT: 'bg-emerald-100 text-emerald-800 border-emerald-200',
     FACULTY: 'bg-maroon-100 text-maroon-800 border-maroon-200',
+    COORDINATOR: 'bg-maroon-100 text-maroon-800 border-maroon-200',
     HOD: 'bg-blue-100 text-blue-800 border-blue-200',
     ADMIN: 'bg-purple-100 text-purple-800 border-purple-200',
   }[role] || 'bg-slate-100 text-slate-800 border-slate-200';
@@ -93,74 +79,8 @@ export const Navbar = ({ onToggleSidebar }) => {
           </div>
         </div>
 
-        {/* Right: Quick Demo Switcher + User Profile Avatar */}
+        {/* Right: User Profile Avatar */}
         <div className="flex items-center gap-3">
-          {/* Quick Demo Switcher Button for Evaluation */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setSwitcherOpen(!switcherOpen)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition border border-slate-200/80"
-              title="Quick Switch Persona"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-maroon-700" />
-              <span className="hidden md:inline">Demo Switch:</span>
-              <span className="font-bold text-maroon-700">{roleDisplay}</span>
-              <ChevronDown className="w-3 h-3 text-slate-500" />
-            </button>
-
-            {switcherOpen && (
-              <div
-                className="absolute right-0 mt-2 w-48 bg-white border border-slate-200 rounded-2xl shadow-modal py-1.5 z-50 text-xs animate-scaleUp"
-                onMouseLeave={() => setSwitcherOpen(false)}
-              >
-                <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Switch Active Role
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchRole('STUDENT')}
-                  className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 ${
-                    role === 'STUDENT' ? 'font-bold text-emerald-700 bg-emerald-50/50' : 'text-slate-700'
-                  }`}
-                >
-                  <span>Student (Ananya Rao)</span>
-                  {role === 'STUDENT' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchRole('FACULTY')}
-                  className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 ${
-                    role === 'FACULTY' ? 'font-bold text-maroon-700 bg-maroon-50/50' : 'text-slate-700'
-                  }`}
-                >
-                  <span>Coordinator (Dr. Renita Sharon Monis)</span>
-                  {role === 'FACULTY' && <span className="w-1.5 h-1.5 rounded-full bg-maroon-700" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchRole('HOD')}
-                  className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 ${
-                    role === 'HOD' ? 'font-bold text-blue-700 bg-blue-50/50' : 'text-slate-700'
-                  }`}
-                >
-                  <span>HOD ({HOD_NAME})</span>
-                  {role === 'HOD' && <span className="w-1.5 h-1.5 rounded-full bg-blue-700" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchRole('ADMIN')}
-                  className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-50 ${
-                    role === 'ADMIN' ? 'font-bold text-purple-700 bg-purple-50/50' : 'text-slate-700'
-                  }`}
-                >
-                  <span>Admin (Dr. Nagaraj Bhat)</span>
-                  {role === 'ADMIN' && <span className="w-1.5 h-1.5 rounded-full bg-purple-700" />}
-                </button>
-              </div>
-            )}
-          </div>
-
           {/* User info & dropdown */}
           <div className="relative">
             <button

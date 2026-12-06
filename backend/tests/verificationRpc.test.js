@@ -77,8 +77,48 @@ describe('Workstream A: Verification RPC & Authentication Forwarding', () => {
         p_achievement_id: 12,
         p_decision: STATUS.VERIFIED,
         p_remarks: null,
+        p_reviewer_user_id: 1,
       });
       expect(result).toEqual({ success: true, achievement_id: 12, status: 'Verified' });
+    });
+
+    test('passes coordinator reviewer user_id for service-role call without JWT and maps RPC errors cleanly', async () => {
+      db.getCoordinatorCategory.mockResolvedValue({ coordinator_id: 7, category_id: 1 });
+      db.getAchievementById.mockResolvedValue({ achievement_id: 50, category_id: 1, status: STATUS.PENDING });
+      supabaseAdmin.rpc.mockResolvedValueOnce({
+        data: null,
+        error: { code: '25006', message: 'Achievement 50 is already Verified.' },
+      });
+
+      await expect(
+        verificationService.recordDecision(
+          { achievementId: 50, decision: STATUS.VERIFIED, remarks: 'OK' },
+          { user_id: 7, role: ROLES.COORDINATOR }
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      expect(supabaseAdmin.rpc).toHaveBeenCalledWith('decide_achievement_verification', {
+        p_achievement_id: 50,
+        p_decision: STATUS.VERIFIED,
+        p_remarks: 'OK',
+        p_reviewer_user_id: 7,
+      });
+    });
+
+    test('does not fall back silently to insecure direct updates when RPC is missing (PGRST202)', async () => {
+      supabaseAdmin.rpc.mockResolvedValue({
+        data: null,
+        error: { code: 'PGRST202', message: 'Could not find the function public.decide_achievement_verification' },
+      });
+
+      await expect(
+        verificationService.recordDecision(
+          { achievementId: 55, decision: STATUS.VERIFIED, remarks: 'OK' },
+          { user_id: 1, role: ROLES.ADMIN }
+        )
+      ).rejects.toMatchObject({ statusCode: 503 });
+
+      expect(db.recordVerification).not.toHaveBeenCalled();
     });
   });
 

@@ -18,17 +18,29 @@ export const SharedPosterPage = () => {
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
-    // Slight delay to simulate network fetch
-    const timer = setTimeout(() => {
-      const found = posterService.getPosterById(posterId);
-      if (found) {
-        setPoster(found);
-      } else {
-        setNotFound(true);
-      }
-      setLoading(false);
-    }, 300);
-    return () => clearTimeout(timer);
+    let active = true;
+    setLoading(true);
+    setNotFound(false);
+
+    posterService.getPublicPosterById(posterId)
+      .then((found) => {
+        if (!active) return;
+        if (found) {
+          setPoster(found);
+        } else {
+          setNotFound(true);
+        }
+      })
+      .catch(() => {
+        if (active) setNotFound(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [posterId]);
 
   const caption = poster ? getDefaultCaption(poster) : '';

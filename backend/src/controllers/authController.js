@@ -25,10 +25,28 @@ const authController = {
       }
 
       const result = await authService.register(req.body);
-      const message = result.is_claimed
-        ? 'Student account successfully linked to institutional record.'
-        : 'Student registration successful.';
+      let message;
+      if (result.requiresEmailVerification) {
+        message = 'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.';
+      } else {
+        message = result.is_claimed
+          ? 'Student account successfully linked to institutional record.'
+          : 'Student registration successful.';
+      }
       return successResponse(res, result, message, 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async resendConfirmation(req, res, next) {
+    try {
+      const { email } = req.body;
+      if (!email || !email.trim()) {
+        return errorResponse(res, 'Institutional email is required.', 400);
+      }
+      const result = await authService.resendConfirmation(email);
+      return successResponse(res, result, result.message);
     } catch (err) {
       next(err);
     }

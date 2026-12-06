@@ -65,15 +65,13 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const demoLogin = (role) => {
-    return authService.demoLogin(role);
-  };
-
   const register = async (studentData) => {
     setLoading(true);
     try {
       const registered = await authService.register(studentData);
-      setUser(registered);
+      if (!registered?.requiresEmailVerification) {
+        setUser(registered);
+      }
       return registered;
     } finally {
       setLoading(false);
@@ -98,7 +96,6 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated: !!user,
         loading,
         login,
-        demoLogin,
         register,
         logout,
         reloadUser,

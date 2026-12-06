@@ -11,6 +11,9 @@ router.post('/login', ctrl.login);
 // POST /api/v1/auth/register
 router.post('/register', ctrl.register);
 
+// POST /api/v1/auth/resend-confirmation — public, resends verification email
+router.post('/resend-confirmation', ctrl.resendConfirmation);
+
 // POST /api/v1/auth/forgot-password  — public, sends reset email
 router.post('/forgot-password', ctrl.forgotPassword);
 

@@ -15,6 +15,7 @@ jest.mock('../src/integrations/supabase/client', () => {
         signUp: jest.fn(),
         signInWithPassword: jest.fn(),
         resetPasswordForEmail: jest.fn(),
+        resend: jest.fn(),
         admin: {
           deleteUser: jest.fn(),
           updateUserById: jest.fn(),
@@ -159,13 +160,13 @@ describe('Student Account Linking & Registration Flow', () => {
     expect(supabaseAdmin.auth.signUp).toHaveBeenCalledWith({
       email: 'rohit.cs@sode-edu.in',
       password: 'Password@123',
-      options: {
+      options: expect.objectContaining({
         data: {
           name: 'Rohit Kamath',
           usn: '4MW24AD042',
           role: ROLES.STUDENT,
         },
-      },
+      }),
     });
     // Crucial requirement: No duplicate public.users record inserted
     expect(db.createUser).not.toHaveBeenCalled();
@@ -401,5 +402,45 @@ describe('Student Account Linking & Registration Flow', () => {
     expect(res.bodyData.success).toBe(true);
     expect(res.bodyData.message).toContain('linked to institutional record');
     expect(res.bodyData.data.is_claimed).toBe(true);
+  });
+
+  // 9. Multi-branch SMVITM USNs accepted (AI, AD, EC, CS)
+  test.each(['4MW23AI006', '4MW24AD055', '4MW24EC054', '4MW24CS091'])(
+    '9. Accepts valid institutional USN format for branch %s',
+    async (usn) => {
+      db.getUserByEmail.mockResolvedValue(null);
+      db.getUserByUsn.mockResolvedValue(null);
+
+      await expect(
+        authService.register({
+          name: 'Student Test',
+          email: `${usn.toLowerCase()}@sode-edu.in`,
+          password: 'Password@123',
+          usn,
+          photo_url: 'https://example.com/photo.jpg',
+        })
+      ).rejects.toMatchObject({
+        statusCode: 404, // Passes format check, reaches institutional roster lookup
+      });
+    }
+  );
+
+  // 10. Resend email confirmation works safely for existing unconfirmed institutional student
+  test('10. resendConfirmation calls supabase resend signup for registered email', async () => {
+    db.getUserByEmail.mockResolvedValue({
+      user_id: 18,
+      email: 'rakshitha.24ad034@sode-edu.in',
+      is_active: true,
+    });
+    supabaseAdmin.auth.resend.mockResolvedValue({ data: {}, error: null });
+
+    const res = await authService.resendConfirmation('rakshitha.24ad034@sode-edu.in');
+    expect(supabaseAdmin.auth.resend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'signup',
+        email: 'rakshitha.24ad034@sode-edu.in',
+      })
+    );
+    expect(res.success).toBe(true);
   });
 });

@@ -4,11 +4,15 @@
 -- Target: Supabase PostgreSQL (public schema)
 -- =============================================================================
 
--- Ensure search_path is secure and function signature is cleanly defined
+-- Drop legacy 3-argument signature to avoid overload ambiguity
+DROP FUNCTION IF EXISTS public.decide_achievement_verification(BIGINT, TEXT, TEXT);
+
+-- Ensure search_path is secure and function signature supports trusted service-role attribution
 CREATE OR REPLACE FUNCTION public.decide_achievement_verification(
     p_achievement_id BIGINT,
     p_decision TEXT,
-    p_remarks TEXT DEFAULT NULL
+    p_remarks TEXT DEFAULT NULL,
+    p_reviewer_user_id BIGINT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -51,7 +55,7 @@ BEGIN
     v_calling_auth_id := auth.uid();
 
     IF v_calling_auth_id IS NOT NULL THEN
-        -- Resolve institutional user profile from public.users using Supabase Auth UUID
+        -- Always resolve from authenticated Supabase JWT (ignore p_reviewer_user_id completely)
         SELECT user_id, role, is_active
         INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
         FROM public.users
@@ -67,17 +71,35 @@ BEGIN
                 USING ERRCODE = '42501'; -- insufficient_privilege
         END IF;
     ELSE
-        -- Fallback for backend service-role executions (e.g. migrations, tests, administrative runners)
+        -- Trusted backend service-role execution (no auth.uid())
         IF current_user IN ('postgres', 'service_role') OR current_setting('request.jwt.claim.role', true) = 'service_role' THEN
-            SELECT user_id, role INTO v_reviewer_user_id, v_reviewer_role
-            FROM public.users
-            WHERE role = 'Admin' AND is_active = true
-            ORDER BY user_id ASC
-            LIMIT 1;
+            IF p_reviewer_user_id IS NOT NULL THEN
+                SELECT user_id, role, is_active
+                INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
+                FROM public.users
+                WHERE user_id = p_reviewer_user_id;
 
-            IF v_reviewer_user_id IS NULL THEN
-                v_reviewer_user_id := 1;
-                v_reviewer_role := 'Admin';
+                IF v_reviewer_user_id IS NULL THEN
+                    RAISE EXCEPTION 'Access denied: Reviewer profile ID % was not found in public.users.', p_reviewer_user_id
+                        USING ERRCODE = '28000';
+                END IF;
+
+                IF NOT v_reviewer_is_active THEN
+                    RAISE EXCEPTION 'Access denied: Reviewer account % has been deactivated.', p_reviewer_user_id
+                        USING ERRCODE = '42501';
+                END IF;
+            ELSE
+                SELECT user_id, role, is_active
+                INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
+                FROM public.users
+                WHERE role = 'Admin' AND is_active = true
+                ORDER BY user_id ASC
+                LIMIT 1;
+
+                IF v_reviewer_user_id IS NULL THEN
+                    RAISE EXCEPTION 'Configuration required: Pass p_reviewer_user_id or configure an active Admin user in public.users.'
+                        USING ERRCODE = '42501';
+                END IF;
             END IF;
         ELSE
             RAISE EXCEPTION 'Authentication required: Missing valid session token or service role authorization.'
@@ -165,11 +187,11 @@ END;
 $$;
 
 -- Revoke default public execution rights
-REVOKE ALL ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) FROM PUBLIC;
 
 -- Grant execution explicitly to authenticated clients and backend service role
-GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) TO service_role;
 
-COMMENT ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT) IS
-'Atomic, row-locked achievement verification decision with role and category assignment enforcement.';
+COMMENT ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) IS
+'Atomic, row-locked achievement verification decision enforcing JWT identity or trusted service-role reviewer attribution, roles, and category scope.';

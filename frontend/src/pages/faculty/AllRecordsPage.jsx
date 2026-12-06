@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { achievementService } from '../../services/achievementService';
+import { userService } from '../../services/userService';
 import { DataTable } from '../../components/tables/DataTable';
 import { StatusChip } from '../../components/common/StatusChip';
 import { CertificateViewer } from '../../components/certificates/CertificateViewer';
 import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
 import { useToast } from '../../context/ToastContext';
-import { INITIAL_DEPARTMENTS, INITIAL_CATEGORIES } from '../../data/mockData';
 import {
   Search,
   Filter,
@@ -23,6 +23,8 @@ import {
 export const AllRecordsPage = () => {
   const { success } = useToast();
   const [achievements, setAchievements] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [selectedRecord, setSelectedRecord] = useState(null);
 
   // Filters
@@ -35,8 +37,19 @@ export const AllRecordsPage = () => {
   const [levelFilter, setLevelFilter] = useState('All');
   const [deptFilter, setDeptFilter] = useState('All');
 
-  const loadData = () => {
-    setAchievements(achievementService.getAchievements());
+  const loadData = async () => {
+    try {
+      const [achs, depts, cats] = await Promise.all([
+        achievementService.getAchievements(),
+        userService.getDepartments(),
+        userService.getCategories(),
+      ]);
+      setAchievements(Array.isArray(achs) ? achs : []);
+      setDepartments(Array.isArray(depts) ? depts : []);
+      setCategories(Array.isArray(cats) ? cats : []);
+    } catch (err) {
+      console.error('Failed to load records:', err);
+    }
   };
 
   useEffect(() => {
@@ -352,7 +365,7 @@ export const AllRecordsPage = () => {
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-hidden"
           >
             <option value="All">All Categories</option>
-            {INITIAL_CATEGORIES.map((c) => (
+            {categories.map((c) => (
               <option key={c.category_id} value={c.category_name}>{c.category_name}</option>
             ))}
           </select>
@@ -378,7 +391,7 @@ export const AllRecordsPage = () => {
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-hidden"
           >
             <option value="All">All Departments</option>
-            {INITIAL_DEPARTMENTS.map((d) => (
+            {departments.map((d) => (
               <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
             ))}
           </select>

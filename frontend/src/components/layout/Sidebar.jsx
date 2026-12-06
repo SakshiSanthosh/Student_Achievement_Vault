@@ -30,7 +30,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
         { label: 'My Achievements', path: '/student/my-achievements', icon: Award },
         { label: 'My Profile', path: '/student/profile', icon: UserCheck },
       ];
-    } else if (role === 'FACULTY') {
+    } else if (role === 'FACULTY' || role === 'COORDINATOR') {
       return [
         { label: 'Dashboard', path: '/faculty/dashboard', icon: LayoutDashboard },
         { label: 'Pending Verifications', path: '/faculty/pending-verifications', icon: CheckSquare },
@@ -41,12 +41,15 @@ export const Sidebar = ({ isOpen, onClose }) => {
       ];
     } else if (role === 'HOD') {
       return [
+        { label: 'Dashboard', path: '/hod/dashboard', icon: LayoutDashboard },
         { label: 'Reports', path: '/hod/reports', icon: FileSpreadsheet },
       ];
     } else if (role === 'ADMIN') {
       return [
         { label: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
         { label: 'Manage Users', path: '/admin/manage-users', icon: Users },
+        { label: 'Poster Templates', path: '/admin/poster-templates', icon: LayoutTemplate },
+        { label: 'Reports', path: '/admin/reports', icon: FileSpreadsheet },
       ];
     }
     return [];
@@ -54,8 +57,8 @@ export const Sidebar = ({ isOpen, onClose }) => {
 
   const navItems = getNavItems();
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login');
   };
 
@@ -86,7 +89,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
                 SMVITM VAULT
               </p>
               <p className="text-[10px] text-maroon-300 font-semibold uppercase">
-                {role === 'FACULTY' ? 'COORDINATOR' : role} PORTAL
+                {role === 'FACULTY' || role === 'COORDINATOR' ? 'COORDINATOR' : role} PORTAL
               </p>
             </div>
           </div>

@@ -15,7 +15,8 @@ import {
 } from 'recharts';
 import { achievementService } from '../../services/achievementService';
 import { posterService } from '../../services/posterService';
-import { INITIAL_DEPARTMENTS } from '../../data/mockData';
+import { userService } from '../../services/userService';
+import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../../components/common/StatCard';
 import {
   CheckSquare,
@@ -33,13 +34,26 @@ import {
 const COLORS = ['#8B1A3A', '#D4AF37', '#0B2545', '#166534', '#78350F', '#6B21A8'];
 
 export const FacultyDashboard = () => {
+  const { role } = useAuth();
+  const isHod = (role || '').toUpperCase() === 'HOD';
   const navigate = useNavigate();
   const [achievements, setAchievements] = useState([]);
   const [posters, setPosters] = useState([]);
+  const [departments, setDepartments] = useState([]);
 
-  const loadData = () => {
-    setAchievements(achievementService.getAchievements());
-    setPosters(posterService.getPosters());
+  const loadData = async () => {
+    try {
+      const [achs, psts, depts] = await Promise.all([
+        achievementService.getAchievements(),
+        posterService.getPosters(),
+        userService.getDepartments(),
+      ]);
+      setAchievements(Array.isArray(achs) ? achs : []);
+      setPosters(Array.isArray(psts) ? psts : []);
+      setDepartments(Array.isArray(depts) ? depts : []);
+    } catch (err) {
+      console.error('Failed to load faculty dashboard:', err);
+    }
   };
 
   useEffect(() => {
@@ -57,7 +71,8 @@ export const FacultyDashboard = () => {
   const categoryData = React.useMemo(() => {
     const counts = {};
     achievements.forEach(a => {
-      counts[a.category] = (counts[a.category] || 0) + 1;
+      const cat = a.category || 'Other';
+      counts[cat] = (counts[cat] || 0) + 1;
     });
     return Object.entries(counts).map(([name, value]) => ({ name, value }));
   }, [achievements]);
@@ -66,8 +81,9 @@ export const FacultyDashboard = () => {
   const levelData = React.useMemo(() => {
     const counts = { College: 0, State: 0, National: 0, International: 0 };
     achievements.forEach(a => {
-      if (counts[a.level] !== undefined) counts[a.level]++;
-      else counts[a.level] = 1;
+      const lvl = a.level || 'Unspecified';
+      if (counts[lvl] !== undefined) counts[lvl]++;
+      else counts[lvl] = 1;
     });
     return Object.entries(counts).map(([name, count]) => ({ name, count }));
   }, [achievements]);
@@ -75,7 +91,7 @@ export const FacultyDashboard = () => {
   // Department distribution
   const departmentData = React.useMemo(() => {
     const counts = {};
-    INITIAL_DEPARTMENTS.forEach(d => {
+    departments.forEach(d => {
       counts[d.dept_name] = 0;
     });
     achievements.forEach(a => {
@@ -109,33 +125,47 @@ export const FacultyDashboard = () => {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-college-gold text-maroon-950 uppercase">
-                Coordinator Governance Console
+                {isHod ? 'HOD Departmental Console' : 'Coordinator Governance Console'}
               </span>
               <span className="text-xs text-white/75 font-medium">SMVITM Bantakal</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black font-display tracking-tight mt-1 text-white">
-              Achievement Verification &amp; Poster Studio
+              {isHod ? 'Departmental Achievement Overview' : 'Achievement Verification & Poster Studio'}
             </h2>
             <p className="text-xs text-white/80 mt-1 max-w-xl leading-relaxed">
-              Authenticate student certificate submissions, manage the verification queue, design institutional victory posters, and export analytics.
+              {isHod
+                ? 'Monitor departmental student achievements, verification progress, and generate accreditation-ready PDF & Excel reports.'
+                : 'Authenticate student certificate submissions, manage the verification queue, design institutional victory posters, and export analytics.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => navigate('/faculty/pending-verifications')}
-              className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-100 text-maroon-900 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
-            >
-              <CheckSquare className="w-4 h-4 text-maroon-700" />
-              <span>Pending Queue ({pending})</span>
-            </button>
-            <button
-              onClick={() => navigate('/faculty/poster-studio')}
-              className="inline-flex items-center gap-2 px-5 py-3 bg-college-gold hover:bg-yellow-400 text-maroon-950 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
-            >
-              <Sparkles className="w-4 h-4 text-maroon-900" />
-              <span>Poster Studio</span>
-            </button>
+            {isHod ? (
+              <button
+                onClick={() => navigate('/hod/reports')}
+                className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-100 text-maroon-900 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-maroon-700" />
+                <span>Department Reports</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => navigate('/faculty/pending-verifications')}
+                  className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-100 text-maroon-900 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
+                >
+                  <CheckSquare className="w-4 h-4 text-maroon-700" />
+                  <span>Pending Queue ({pending})</span>
+                </button>
+                <button
+                  onClick={() => navigate('/faculty/poster-studio')}
+                  className="inline-flex items-center gap-2 px-5 py-3 bg-college-gold hover:bg-yellow-400 text-maroon-950 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
+                >
+                  <Sparkles className="w-4 h-4 text-maroon-900" />
+                  <span>Poster Studio</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -148,7 +178,7 @@ export const FacultyDashboard = () => {
           subtitle="Action required by coordinator"
           icon={Clock}
           variant="amber"
-          onClick={() => navigate('/faculty/pending-verifications')}
+          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/pending-verifications')}
         />
         <StatCard
           title="Verified Records"
@@ -156,7 +186,7 @@ export const FacultyDashboard = () => {
           subtitle="Accredited &amp; ready for posters"
           icon={CheckCircle2}
           variant="emerald"
-          onClick={() => navigate('/faculty/all-records')}
+          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/all-records')}
         />
         <StatCard
           title="Rejected Submissions"
@@ -164,7 +194,7 @@ export const FacultyDashboard = () => {
           subtitle="Returned with coordinator remarks"
           icon={XCircle}
           variant="rose"
-          onClick={() => navigate('/faculty/all-records')}
+          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/all-records')}
         />
         <StatCard
           title="Posters Generated"
@@ -172,7 +202,7 @@ export const FacultyDashboard = () => {
           subtitle="Institutional victory posters"
           icon={Sparkles}
           variant="maroon"
-          onClick={() => navigate('/faculty/generate-poster')}
+          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/generate-poster')}
         />
       </div>
 

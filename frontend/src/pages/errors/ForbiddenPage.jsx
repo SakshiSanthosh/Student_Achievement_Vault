@@ -1,25 +1,16 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
-import { ShieldAlert, ArrowLeft, Home, Sparkles } from 'lucide-react';
+import { ShieldAlert, ArrowLeft, Home } from 'lucide-react';
 
 export const ForbiddenPage = ({ requiredRoles = [], currentRole = '' }) => {
   const navigate = useNavigate();
-  const { demoLogin } = useAuth();
-
-  const handleRoleSwitch = (targetRole) => {
-    demoLogin(targetRole);
-    if (targetRole === 'STUDENT') navigate('/student/dashboard');
-    else if (targetRole === 'FACULTY') navigate('/faculty/dashboard');
-    else if (targetRole === 'HOD') navigate('/hod/reports');
-    else if (targetRole === 'ADMIN') navigate('/admin/dashboard');
-  };
 
   const navigateToHome = () => {
-    if (currentRole === 'STUDENT') navigate('/student/dashboard');
-    else if (currentRole === 'FACULTY') navigate('/faculty/dashboard');
-    else if (currentRole === 'HOD') navigate('/hod/reports');
-    else if (currentRole === 'ADMIN') navigate('/admin/dashboard');
+    const normalized = (currentRole || '').toUpperCase();
+    if (normalized === 'STUDENT') navigate('/student/dashboard');
+    else if (normalized === 'FACULTY' || normalized === 'COORDINATOR') navigate('/faculty/dashboard');
+    else if (normalized === 'HOD') navigate('/hod/dashboard');
+    else if (normalized === 'ADMIN') navigate('/admin/dashboard');
     else navigate('/');
   };
 
@@ -48,26 +39,6 @@ export const ForbiddenPage = ({ requiredRoles = [], currentRole = '' }) => {
             {requiredRoles.map((r) => (r === 'FACULTY' ? 'Coordinator' : r)).join(' or ')}
           </span>.
         </p>
-
-        {/* Demo Persona Switcher Helper */}
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-left mb-6">
-          <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mb-2.5">
-            <Sparkles className="w-4 h-4 text-maroon-700" />
-            <span>Developer / Evaluator Quick Access</span>
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {requiredRoles.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => handleRoleSwitch(r)}
-                className="px-3 py-1.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition"
-              >
-                Switch to {r === 'FACULTY' ? 'Coordinator' : r} Persona
-              </button>
-            ))}
-          </div>
-        </div>
 
         <div className="flex items-center justify-center gap-3">
           <button

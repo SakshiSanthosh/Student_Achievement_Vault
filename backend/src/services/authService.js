@@ -1,7 +1,32 @@
 const { supabase, supabaseAdmin } = require('../integrations/supabase/client');
 const db = require('../integrations/supabase/db');
+const storageService = require('../integrations/supabase/storageService');
+const env = require('../config/env');
 const { ROLES } = require('../constants/roles');
 const logger = require('../utils/logger');
+
+const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
+
+function getRedirectUrl() {
+  const base = (env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  return `${base}/auth/callback`;
+}
+
+async function attachResolvedPhotoUrl(user) {
+  if (!user) return user;
+  let resolved = null;
+  if (user.photo_file_id && storageService?.resolveAccessibleUrl) {
+    try {
+      resolved = await storageService.resolveAccessibleUrl(user.photo_file_id, 3600);
+    } catch (e) {
+      logger.warn(`Failed to resolve photo URL for user ${user.user_id}:`, e.message);
+    }
+  }
+  return {
+    ...user,
+    photo_url: resolved || user.photo_url || null,
+  };
+}
 
 const authService = {
   async login(email, password) {
@@ -10,17 +35,23 @@ const authService = {
     // 1. Look up user profile in public.users first
     const appUser = await db.getUserByEmail(normalizedEmail);
     if (!appUser) {
-      throw new Error('No institutional account found with this email address.');
+      throw Object.assign(
+        new Error('No institutional account found with this email address.'),
+        { statusCode: 404 }
+      );
     }
 
     if (!appUser.is_active) {
-      throw new Error('Your institutional account has been deactivated. Please contact SMVITM Admin.');
+      throw Object.assign(
+        new Error('Your institutional account has been deactivated. Please contact SMVITM Admin.'),
+        { statusCode: 403 }
+      );
     }
 
     // 2. Authenticate with Supabase Auth
-    const authClient = supabaseAdmin || supabase;
+    const authClient = (supabase?.auth ? supabase : null) || supabaseAdmin;
     if (!authClient) {
-      throw new Error('Authentication service is currently unconfigured.');
+      throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
     }
 
     const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
@@ -30,7 +61,17 @@ const authService = {
 
     if (authError || !authData.session) {
       logger.warn(`Failed login attempt for ${normalizedEmail}`, authError);
-      throw new Error('Invalid email or password.');
+      const rawMsg = (authError?.message || '').toLowerCase();
+      if (rawMsg.includes('email not confirmed') || rawMsg.includes('not confirmed')) {
+        throw Object.assign(
+          new Error('Email not confirmed. Please verify your email address before signing in, or request a new verification email.'),
+          { statusCode: 403, code: 'EMAIL_NOT_CONFIRMED' }
+        );
+      }
+      throw Object.assign(
+        new Error('Invalid email or password.'),
+        { statusCode: 401 }
+      );
     }
 
     // 3. Ensure auth_id is linked if missing
@@ -40,8 +81,10 @@ const authService = {
       appUser.auth_id = authData.user.id;
     }
 
+    const enrichedUser = await attachResolvedPhotoUrl(appUser);
+
     return {
-      user: appUser,
+      user: enrichedUser,
       token: authData.session.access_token,
       expires_at: authData.session.expires_at,
     };
@@ -51,8 +94,7 @@ const authService = {
     const normalizedEmail = (studentData.email || '').trim().toLowerCase();
     const normalizedUsn = (studentData.usn || '').trim().toUpperCase();
 
-    // 1. Format validation: fixed 4MW, 2-digit year, AD branch, 3-digit roll
-    const USN_PATTERN = /^4MW\d{2}AD\d{3}$/i;
+    // 1. Format validation: 4MW + 2 digits + 2 letters + 3 digits (e.g., 4MW24AD055)
     if (!normalizedUsn || !USN_PATTERN.test(normalizedUsn)) {
       throw Object.assign(
         new Error('Invalid USN format. Must follow standard SMVITM format (e.g., 4MW24AD055).'),
@@ -64,14 +106,13 @@ const authService = {
     const studentRecord = db.getUserByUsn ? await db.getUserByUsn(normalizedUsn) : null;
     const existingByEmail = await db.getUserByEmail(normalizedEmail);
 
-    const authClient = supabaseAdmin || supabase;
+    const authClient = (supabase?.auth ? supabase : null) || supabaseAdmin;
     if (!authClient) {
       throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
     }
 
     // 3. CASE A: USN not found in registered student records
     if (!studentRecord) {
-      // If unprovisioned registration is explicitly enabled (e.g., fallback mode)
       if (process.env.ALLOW_UNPROVISIONED_STUDENT_REGISTRATION === 'true') {
         return this._createUnprovisionedStudent(studentData, normalizedEmail, normalizedUsn, authClient);
       }
@@ -83,8 +124,25 @@ const authService = {
     }
 
     // 4. CASE B: Student record exists — enforce institutional rules
-    // 4.1. Check if already linked with auth_id (duplicate registration rejection)
+    // 4.1. Check if already linked with auth_id (check whether unconfirmed vs confirmed)
     if (studentRecord.auth_id) {
+      if (supabaseAdmin?.auth?.admin?.getUserById) {
+        try {
+          const { data: existingAuth } = await supabaseAdmin.auth.admin.getUserById(studentRecord.auth_id);
+          if (existingAuth?.user && !existingAuth.user.email_confirmed_at) {
+            throw Object.assign(
+              new Error('This USN is already registered, but your institutional email is not verified yet. Please check your inbox/spam folder or resend the verification email.'),
+              {
+                statusCode: 409,
+                code: 'EMAIL_NOT_CONFIRMED',
+                email: existingAuth.user.email || studentRecord.email || normalizedEmail,
+              }
+            );
+          }
+        } catch (err) {
+          if (err.code === 'EMAIL_NOT_CONFIRMED') throw err;
+        }
+      }
       throw Object.assign(
         new Error('This USN has already been registered. Please sign in instead.'),
         { statusCode: 409 }
@@ -114,7 +172,6 @@ const authService = {
       );
     }
 
-    // If studentRecord had null email, ensure normalizedEmail is not claimed by another user
     if (!studentRecord.email && existingByEmail && existingByEmail.user_id !== studentRecord.user_id) {
       throw Object.assign(
         new Error('An institutional account with this email address already exists.'),
@@ -122,11 +179,12 @@ const authService = {
       );
     }
 
-    // 4.4. Create Supabase Auth user
+    // 4.4. Create Supabase Auth user with confirmation redirect URL
     const { data: authData, error: authError } = await authClient.auth.signUp({
       email: normalizedEmail,
       password: studentData.password,
       options: {
+        emailRedirectTo: getRedirectUrl(),
         data: {
           name: studentRecord.name || studentData.name.trim(),
           usn: normalizedUsn,
@@ -145,8 +203,8 @@ const authService = {
 
     if (authData.user?.identities && authData.user.identities.length === 0) {
       throw Object.assign(
-        new Error('An authentication account with this email address already exists. Please sign in instead.'),
-        { statusCode: 409 }
+        new Error('An authentication account with this email address already exists. Please sign in or resend your verification email.'),
+        { statusCode: 409, code: 'ACCOUNT_EXISTS', email: normalizedEmail }
       );
     }
 
@@ -158,14 +216,13 @@ const authService = {
       );
     }
 
-    // 4.5. Link newly created Auth ID to existing public.users record
+    // 4.5. Upload mandatory profile photo and link newly created Auth ID to existing public.users record
     let linkedUser;
     try {
       const additionalUpdates = {};
       if (!studentRecord.email) {
         additionalUpdates.email = normalizedEmail;
       }
-      // 4.5. Upload mandatory profile photo to Supabase Storage if provided as Data URL
       if (studentData.photo_url && studentData.photo_url.startsWith('data:image/')) {
         try {
           const matches = studentData.photo_url.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
@@ -174,7 +231,6 @@ const authService = {
             const buffer = Buffer.from(matches[2], 'base64');
             const ext = mimeType.split('/')[1] || 'jpg';
             const storagePath = `students/profile_${studentRecord.user_id}_${Date.now()}.${ext}`;
-            const storageService = require('../integrations/supabase/storageService');
             await storageService.uploadFile({
               bucket: storageService.BUCKETS.PROFILE_PHOTOS,
               path: storagePath,
@@ -182,8 +238,7 @@ const authService = {
               mimeType,
               upsert: true,
             });
-            const publicUrl = storageService.getPublicUrl(storageService.BUCKETS.PROFILE_PHOTOS, storagePath);
-            additionalUpdates.photo_file_id = publicUrl || storagePath;
+            additionalUpdates.photo_file_id = `sb:${storageService.BUCKETS.PROFILE_PHOTOS}/${storagePath}`;
           }
         } catch (uploadErr) {
           logger.warn('Failed to upload profile photo to Supabase Storage, using fallback:', uploadErr);
@@ -209,10 +264,14 @@ const authService = {
       );
     }
 
+    const enrichedUser = await attachResolvedPhotoUrl(linkedUser);
+    const requiresEmailVerification = !authData.session;
+
     return {
-      user: linkedUser,
+      user: enrichedUser,
       session: authData.session || null,
-      requiresEmailVerification: !authData.session,
+      requiresEmailVerification,
+      confirmationEmailSent: Boolean(authData.user?.confirmation_sent_at || authData.session),
       is_claimed: true,
     };
   },
@@ -291,7 +350,63 @@ const authService = {
   async getCurrentUserProfile(userId) {
     const user = await db.getUserById(userId);
     if (!user) throw new Error('User profile not found.');
-    return user;
+    return await attachResolvedPhotoUrl(user);
+  },
+
+  async resendConfirmation(email) {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
+      throw Object.assign(new Error('Valid institutional email is required.'), { statusCode: 400 });
+    }
+
+    const appUser = await db.getUserByEmail(normalizedEmail);
+    if (!appUser) {
+      throw Object.assign(
+        new Error('No registered institutional account was found with this email address.'),
+        { statusCode: 404 }
+      );
+    }
+
+    if (appUser.auth_id && supabaseAdmin?.auth?.admin?.getUserById) {
+      try {
+        const { data: authLookup } = await supabaseAdmin.auth.admin.getUserById(appUser.auth_id);
+        if (authLookup?.user?.email_confirmed_at) {
+          throw Object.assign(
+            new Error('This email address is already verified. Please sign in with your password.'),
+            { statusCode: 409 }
+          );
+        }
+      } catch (err) {
+        if (err.statusCode === 409) throw err;
+      }
+    }
+
+    const authClient = (supabase?.auth ? supabase : null) || supabaseAdmin;
+    if (!authClient?.auth?.resend) {
+      throw Object.assign(new Error('Email verification resend service is currently unavailable.'), { statusCode: 503 });
+    }
+
+    const { error } = await authClient.auth.resend({
+      type: 'signup',
+      email: normalizedEmail,
+      options: {
+        emailRedirectTo: getRedirectUrl(),
+      },
+    });
+
+    if (error) {
+      logger.error(`Failed to resend confirmation email to ${normalizedEmail}:`, error);
+      throw Object.assign(
+        new Error(error.message || 'Failed to resend verification email. Please check SMTP configuration or try again shortly.'),
+        { statusCode: error.status || 400 }
+      );
+    }
+
+    return {
+      success: true,
+      email: normalizedEmail,
+      message: 'A new verification link has been sent to your institutional email address. Please check your inbox and spam folder.',
+    };
   },
 
   async claimAccount(email, usn, authId, additionalUpdates = {}) {

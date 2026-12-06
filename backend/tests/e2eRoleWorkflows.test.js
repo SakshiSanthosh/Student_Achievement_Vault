@@ -119,7 +119,7 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
       user_id: 10,
       role: ROLES.STUDENT,
       name: 'Suhas Rao',
-      usn_or_emp_id: '4SU22CS099',
+      usn_or_emp_id: '4MW24AD055',
       dept_id: 1,
       is_active: true,
     };

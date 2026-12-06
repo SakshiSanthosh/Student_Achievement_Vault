@@ -18,6 +18,18 @@ router.use(authenticate, requireActiveUser());
 // GET  /api/v1/posters/templates
 router.get('/templates', ctrl.getTemplates);
 
+// POST /api/v1/posters/templates
+router.post('/templates', requireRole(coordinators), ctrl.createTemplate);
+
+// PUT  /api/v1/posters/templates/:templateId
+router.put('/templates/:templateId', requireRole(coordinators), ctrl.updateTemplate);
+
+// PATCH /api/v1/posters/templates/:templateId/toggle
+router.patch('/templates/:templateId/toggle', requireRole(coordinators), ctrl.toggleTemplateStatus);
+
+// DELETE /api/v1/posters/templates/:templateId
+router.delete('/templates/:templateId', requireRole(coordinators), ctrl.deleteTemplate);
+
 // GET  /api/v1/posters
 router.get('/',          ctrl.getPosters);
 

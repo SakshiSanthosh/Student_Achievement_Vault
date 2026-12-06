@@ -22,8 +22,8 @@ async function authenticate(req, res, next) {
     return errorResponse(res, 'Authentication token missing.', 401);
   }
 
-  // Handle Mock/Development Test Tokens when Supabase is running offline
-  if (env.NODE_ENV !== 'production' && token.startsWith('mock_token_')) {
+  // Handle Mock/Development Test Tokens strictly in automated test runs
+  if (env.NODE_ENV === 'test' && token.startsWith('mock_token_')) {
     const rolePart = token.replace('mock_token_', '').toLowerCase();
     let mockRole = 'Student';
     if (rolePart === 'coordinator' || rolePart === 'faculty') mockRole = 'Coordinator';
@@ -39,7 +39,7 @@ async function authenticate(req, res, next) {
       dept_id: 1,
       year_of_study: 3,
       is_active: true,
-      usn_or_emp_id: mockRole === 'Student' ? '4SU22CS001' : 'EMP-001',
+      usn_or_emp_id: mockRole === 'Student' ? '4MW24AD055' : 'EMP-001',
     };
     req.authToken = token;
     return next();

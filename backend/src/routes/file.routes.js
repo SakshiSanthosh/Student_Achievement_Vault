@@ -38,9 +38,9 @@ router.post('/poster/:posterId',
 );
 
 // GET  /api/v1/files/metadata/:fileId
-router.get('/metadata/:fileId', ctrl.getFileMetadata);
+router.get('/metadata/:fileId(*)', ctrl.getFileMetadata);
 
 // GET  /api/v1/files/stream/:fileId
-router.get('/stream/:fileId', ctrl.streamFile);
+router.get('/stream/:fileId(*)', ctrl.streamFile);
 
 module.exports = router;

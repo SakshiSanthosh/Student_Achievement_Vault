@@ -151,6 +151,31 @@ const db = {
     return data || [];
   },
 
+  async createDepartment(deptName) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('departments')
+      .insert([{ dept_name: deptName }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async updateDepartment(deptId, deptName) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('departments')
+      .update({ dept_name: deptName })
+      .eq('dept_id', deptId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
   async getCategories() {
     if (!client()) return [];
     const { data, error } = await client()
@@ -197,6 +222,40 @@ const db = {
       } else {
         query = query.eq('student_id', filters.student_id);
       }
+    } else if (filters.dept_id) {
+      const { data: deptUsers, error: deptErr } = await client()
+        .from('users')
+        .select('user_id')
+        .eq('dept_id', filters.dept_id);
+
+      if (deptErr) {
+        logger.error('Error resolving department users in getAchievements', deptErr);
+        throw deptErr;
+      }
+
+      const deptUserIds = (deptUsers || []).map(u => u.user_id).filter(Boolean);
+      if (deptUserIds.length === 0) {
+        return [];
+      }
+
+      let teamIds = [];
+      try {
+        const { data: memberTeams } = await client()
+          .from('team_members')
+          .select('team_id')
+          .in('student_id', deptUserIds);
+        if (Array.isArray(memberTeams) && memberTeams.length > 0) {
+          teamIds = [...new Set(memberTeams.map(m => m.team_id).filter(Boolean))];
+        }
+      } catch (err) {
+        logger.warn('Failed to resolve dept team memberships:', err.message);
+      }
+
+      if (teamIds.length > 0) {
+        query = query.or(`student_id.in.(${deptUserIds.join(',')}),team_id.in.(${teamIds.join(',')})`);
+      } else {
+        query = query.in('student_id', deptUserIds);
+      }
     }
 
     if (filters.category_id) query = query.eq('category_id', filters.category_id);
@@ -217,19 +276,31 @@ const db = {
 
   async findPotentialDuplicateAchievements(title, achievementDate) {
     if (!client()) return [];
-    const normalizedTitle = (title || '').trim();
-    const { data, error } = await client()
+    const normalizedTitle = (title || '').trim().toLowerCase();
+    if (!normalizedTitle) return [];
+
+    let query = client()
       .from('achievements')
       .select('achievement_id, student_id, title, achievement_date, team_id, status')
-      .eq('achievement_date', achievementDate)
-      .ilike('title', normalizedTitle)
       .neq('status', 'Rejected');
+
+    if (achievementDate === null || achievementDate === undefined || achievementDate === '') {
+      query = query.is('achievement_date', null);
+    } else {
+      query = query.eq('achievement_date', achievementDate);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       logger.warn('Error querying potential duplicates', error);
       return [];
     }
-    return data || [];
+
+    // Exact normalized comparison in JS avoids PostgreSQL ILIKE wildcard injection ('%', '_')
+    return (data || []).filter(
+      (row) => row.title && row.title.trim().toLowerCase() === normalizedTitle
+    );
   },
 
   async getAchievementById(achievementId) {
@@ -249,11 +320,27 @@ const db = {
 
   async createAchievement(payload) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('achievements')
       .insert([payload])
       .select()
       .single();
+
+    // Fallback if live database does not yet have resubmission_of_id / resubmission_cycle columns
+    if (
+      error &&
+      (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes('resubmission_')) &&
+      ('resubmission_of_id' in payload || 'resubmission_cycle' in payload)
+    ) {
+      const { resubmission_of_id, resubmission_cycle, ...compatiblePayload } = payload;
+      const retry = await client()
+        .from('achievements')
+        .insert([compatiblePayload])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error inserting achievement', error);
@@ -314,11 +401,13 @@ const db = {
       throw verError;
     }
 
-    // 2. Update achievement status
+    // 2. Update achievement status & remarks (Pending-only check)
+    const finalRemarks = remarks || (decision === 'Verified' ? 'Approved by coordinator.' : '');
     const { data: achData, error: achError } = await client()
       .from('achievements')
-      .update({ status: decision })
+      .update({ status: decision, remarks: finalRemarks })
       .eq('achievement_id', achievementId)
+      .eq('status', 'Pending')
       .select()
       .single();
 
@@ -373,7 +462,7 @@ const db = {
     const { data, error } = await client()
       .from('team_members')
       .select(`
-        team_member_id, team_id, student_id, joined_at,
+        team_id, student_id, joined_at,
         users:student_id ( user_id, name, usn_or_emp_id, email, dept_id, photo_file_id )
       `)
       .eq('team_id', teamId);
@@ -396,6 +485,24 @@ const db = {
   // =========================================================================
   // POSTERS & TEMPLATES
   // =========================================================================
+  _normalizeTemplateRow(row) {
+    if (!row) return null;
+    const lc = row.layout_config || {};
+    const theme = row.theme || lc._theme || {
+      primaryColor: lc.primaryColor || '#8B1A3A',
+      accentColor: lc.accentColor || '#D4AF37',
+      bgColor: lc.bgColor || '#FAF5F5',
+      textColor: lc.textColor || '#1A181B',
+      fontHeading: lc.fontHeading || 'Outfit',
+    };
+    return {
+      ...row,
+      category: row.category || lc._category || lc.category || 'General',
+      theme,
+      layout_config: lc,
+    };
+  },
+
   async getPosterTemplates() {
     if (!client()) return [];
     const { data, error } = await client()
@@ -404,7 +511,83 @@ const db = {
       .order('template_id', { ascending: true });
 
     if (error) throw error;
-    return data || [];
+    return (data || []).map((row) => this._normalizeTemplateRow(row));
+  },
+
+  async getPosterTemplateById(templateId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('poster_templates')
+      .select('*')
+      .eq('template_id', templateId)
+      .maybeSingle();
+
+    if (error) throw error;
+    return this._normalizeTemplateRow(data);
+  },
+
+  async createPosterTemplate(templateData) {
+    if (!client()) return null;
+    const mergedLayoutConfig = {
+      ...(templateData.layout_config || {}),
+      ...(templateData.theme || {}),
+      _theme: templateData.theme || null,
+      _category: templateData.category || 'General',
+    };
+    const { data, error } = await client()
+      .from('poster_templates')
+      .insert([{
+        template_name: templateData.template_name,
+        layout_config: mergedLayoutConfig,
+        is_active: templateData.is_active !== undefined ? Boolean(templateData.is_active) : true,
+      }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    return this._normalizeTemplateRow(data);
+  },
+
+  async updatePosterTemplate(templateId, updates) {
+    if (!client()) return null;
+    const existing = await this.getPosterTemplateById(templateId);
+    if (!existing) return null;
+
+    const payload = {};
+    if (updates.template_name !== undefined) payload.template_name = updates.template_name;
+    if (updates.is_active !== undefined) payload.is_active = Boolean(updates.is_active);
+    if (updates.layout_config !== undefined || updates.theme !== undefined || updates.category !== undefined) {
+      const nextTheme = updates.theme !== undefined ? updates.theme : existing.theme;
+      const nextCategory = updates.category !== undefined ? updates.category : existing.category;
+      const nextLayout = updates.layout_config !== undefined ? updates.layout_config : existing.layout_config;
+      payload.layout_config = {
+        ...(nextLayout || {}),
+        ...(nextTheme || {}),
+        _theme: nextTheme || null,
+        _category: nextCategory || 'General',
+      };
+    }
+
+    const { data, error } = await client()
+      .from('poster_templates')
+      .update(payload)
+      .eq('template_id', templateId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return this._normalizeTemplateRow(data);
+  },
+
+  async deletePosterTemplate(templateId) {
+    if (!client()) return null;
+    const { error } = await client()
+      .from('poster_templates')
+      .delete()
+      .eq('template_id', templateId);
+
+    if (error) throw error;
+    return true;
   },
 
   async getPosters(filters = {}) {
@@ -419,7 +602,10 @@ const db = {
 
     const { data, error } = await query.order('poster_id', { ascending: false });
     if (error) throw error;
-    return data || [];
+    return (data || []).map((p) => ({
+      ...p,
+      is_published: p.is_published !== undefined ? p.is_published : Boolean(p.edit_data?._is_published),
+    }));
   },
 
   async getPosterById(posterId) {
@@ -431,7 +617,11 @@ const db = {
       .maybeSingle();
 
     if (error) throw error;
-    return data;
+    if (!data) return null;
+    return {
+      ...data,
+      is_published: data.is_published !== undefined ? data.is_published : Boolean(data.edit_data?._is_published),
+    };
   },
 
   async createPoster(posterData) {
@@ -451,12 +641,15 @@ const db = {
       .single();
 
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      is_published: data.is_published !== undefined ? data.is_published : Boolean(data.edit_data?._is_published),
+    };
   },
 
   async updatePoster(posterId, updates) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('posters')
       .update({
         ...updates,
@@ -466,8 +659,38 @@ const db = {
       .select()
       .single();
 
+    // Fallback if live database does not yet have posters.is_published column
+    if (
+      error &&
+      'is_published' in updates &&
+      (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes('is_published'))
+    ) {
+      const existing = await this.getPosterById(posterId);
+      const mergedEditData = {
+        ...(existing?.edit_data || {}),
+        ...(updates.edit_data || {}),
+        _is_published: Boolean(updates.is_published),
+      };
+      const { is_published, ...restUpdates } = updates;
+      const retry = await client()
+        .from('posters')
+        .update({
+          ...restUpdates,
+          edit_data: mergedEditData,
+          last_edited_at: new Date().toISOString(),
+        })
+        .eq('poster_id', posterId)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      is_published: data.is_published !== undefined ? data.is_published : Boolean(data.edit_data?._is_published),
+    };
   },
 
   async deletePoster(posterId) {
@@ -484,14 +707,14 @@ const db = {
   // =========================================================================
   // REPORT LOG
   // =========================================================================
-  async logReport({ generatedBy, reportType = 'ACHIEVEMENT_EXPORT', filtersApplied = {} }) {
+  async logReport({ generatedBy, reportType = 'ACHIEVEMENT_EXPORT', format, filtersApplied = {}, filtersUsed }) {
     if (!client()) return null;
     const { data, error } = await client()
       .from('report_log')
       .insert([{
-        report_type: reportType,
+        format: format || reportType || 'ACHIEVEMENT_EXPORT',
         generated_by: generatedBy,
-        filters_applied: filtersApplied,
+        filters_used: filtersUsed || filtersApplied || {},
         generated_at: new Date().toISOString(),
       }])
       .select()
@@ -668,12 +891,28 @@ const db = {
     if (!client()) return null;
     const { data, error } = await client()
       .from('poster_achievements')
-      .insert([{ poster_id: posterId, achievement_id: achievementId }])
+      .upsert([{ poster_id: posterId, achievement_id: achievementId }], {
+        onConflict: 'poster_id,achievement_id',
+      })
       .select()
       .single();
 
     if (error) throw error;
     return data;
+  },
+
+  /**
+   * Remove all linked achievements for a poster before re-syncing.
+   */
+  async unlinkPosterAchievements(posterId) {
+    if (!client()) return null;
+    const { error } = await client()
+      .from('poster_achievements')
+      .delete()
+      .eq('poster_id', posterId);
+
+    if (error) throw error;
+    return true;
   },
 };
 

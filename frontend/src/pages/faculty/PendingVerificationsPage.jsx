@@ -3,10 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { achievementService } from '../../services/achievementService';
+import { userService } from '../../services/userService';
 import { CertificateViewer } from '../../components/certificates/CertificateViewer';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { EmptyState } from '../../components/common/EmptyState';
-import { INITIAL_DEPARTMENTS } from '../../data/mockData';
 import {
   CheckSquare,
   ShieldCheck,
@@ -29,6 +29,7 @@ export const PendingVerificationsPage = () => {
   const navigate = useNavigate();
 
   const [pendingList, setPendingList] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [deptFilter, setDeptFilter] = useState('All');
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [remarks, setRemarks] = useState('');
@@ -41,9 +42,17 @@ export const PendingVerificationsPage = () => {
   });
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const loadData = () => {
-    const list = achievementService.getAchievements({ status: 'Pending' });
-    setPendingList(list);
+  const loadData = async () => {
+    try {
+      const [list, depts] = await Promise.all([
+        achievementService.getAchievements({ status: 'Pending' }),
+        userService.getDepartments(),
+      ]);
+      setPendingList(Array.isArray(list) ? list : []);
+      setDepartments(Array.isArray(depts) ? depts : []);
+    } catch (err) {
+      toastError(err.message || 'Unable to load pending verifications.');
+    }
   };
 
   useEffect(() => {
@@ -80,7 +89,7 @@ export const PendingVerificationsPage = () => {
 
     try {
       const decision = confirmModal.decision;
-      achievementService.verifyAchievement(
+      await achievementService.verifyAchievement(
         selectedRecord.achievement_id,
         user,
         decision,
@@ -94,7 +103,7 @@ export const PendingVerificationsPage = () => {
       }
       setSelectedRecord(null);
       setConfirmModal({ isOpen: false, decision: null });
-      loadData();
+      await loadData();
     } catch (err) {
       toastError(err.message || 'Verification process failed.');
     } finally {
@@ -129,7 +138,7 @@ export const PendingVerificationsPage = () => {
             className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl font-medium focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
           >
             <option value="All">All Departments</option>
-            {INITIAL_DEPARTMENTS.map((d) => (
+            {departments.map((d) => (
               <option key={d.dept_id} value={d.dept_name}>
                 {d.dept_name}
               </option>

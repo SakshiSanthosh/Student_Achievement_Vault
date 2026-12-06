@@ -1,20 +1,20 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { authService } from '../../services/authService';
 import { useToast } from '../../context/ToastContext';
-import { HOD_NAME, COORDINATOR_NAME, ADMIN_NAME } from '../../data/mockData';
 import {
   Award,
   Eye,
   EyeOff,
   LogIn,
-  Sparkles,
   ArrowRight,
   ArrowLeft,
   GraduationCap,
   ShieldCheck,
   FileSpreadsheet,
   AlertCircle,
+  Mail,
 } from 'lucide-react';
 
 const ROLE_CARDS = [
@@ -25,11 +25,6 @@ const ROLE_CARDS = [
     icon: GraduationCap,
     authRole: 'STUDENT',
     homePath: '/student/dashboard',
-    demoCredentials: {
-      email: 'student@sode-edu.in',
-      password: 'Password@123',
-      name: 'Ananya Rao',
-    },
     hasRegistration: true,
   },
   {
@@ -39,11 +34,6 @@ const ROLE_CARDS = [
     icon: Award,
     authRole: 'FACULTY',
     homePath: '/faculty/dashboard',
-    demoCredentials: {
-      email: 'coordinator@sode-edu.in',
-      password: 'Password@123',
-      name: COORDINATOR_NAME,
-    },
     hasRegistration: false,
   },
   {
@@ -52,12 +42,7 @@ const ROLE_CARDS = [
     description: 'View filtered reports and download them',
     icon: FileSpreadsheet,
     authRole: 'HOD',
-    homePath: '/hod/reports',
-    demoCredentials: {
-      email: 'hod@sode-edu.in',
-      password: 'Password@123',
-      name: HOD_NAME,
-    },
+    homePath: '/hod/dashboard',
     hasRegistration: false,
   },
   {
@@ -67,11 +52,6 @@ const ROLE_CARDS = [
     icon: ShieldCheck,
     authRole: 'ADMIN',
     homePath: '/admin/dashboard',
-    demoCredentials: {
-      email: 'admin@sode-edu.in',
-      password: 'Password@123',
-      name: ADMIN_NAME,
-    },
     hasRegistration: false,
   },
 ];
@@ -86,6 +66,8 @@ export const LoginPage = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const activeRoleCard = ROLE_CARDS.find((r) => r.id === selectedRoleId) || null;
 
@@ -94,6 +76,7 @@ export const LoginPage = () => {
     setEmail('');
     setPassword('');
     setFormError('');
+    setNeedsConfirmation(false);
     setShowPassword(false);
   };
 
@@ -102,17 +85,29 @@ export const LoginPage = () => {
     setEmail('');
     setPassword('');
     setFormError('');
+    setNeedsConfirmation(false);
   };
 
-  const handleFillDemoCredentials = (card) => {
-    setEmail(card.demoCredentials.email);
-    setPassword(card.demoCredentials.password);
-    setFormError('');
+  const handleResendConfirmation = async () => {
+    if (!email.trim()) {
+      toastError('Please enter your institutional email address first.');
+      return;
+    }
+    setResending(true);
+    try {
+      const res = await authService.resendConfirmation(email);
+      success(res?.message || 'A new verification link has been sent to your institutional email.');
+    } catch (err) {
+      toastError(err.message || 'Unable to resend confirmation email.');
+    } finally {
+      setResending(false);
+    }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
+    setNeedsConfirmation(false);
 
     if (!activeRoleCard) return;
 
@@ -134,7 +129,7 @@ export const LoginPage = () => {
         (targetRole === 'COORDINATOR' && userRole === 'FACULTY');
 
       if (!isRoleAllowed) {
-        logout();
+        await logout();
         const article = ['Admin', 'HOD'].includes(activeRoleCard.title) ? 'an' : 'a';
         setFormError(`These credentials do not belong to ${article} ${activeRoleCard.title} account.`);
         return;
@@ -143,6 +138,10 @@ export const LoginPage = () => {
       success(`Welcome back, ${loggedIn.name}`);
       navigate(activeRoleCard.homePath);
     } catch (err) {
+      const isUnconfirmed =
+        err?.code === 'EMAIL_NOT_CONFIRMED' ||
+        /email not confirmed|not verified|confirm your email/i.test(err?.message || '');
+      setNeedsConfirmation(isUnconfirmed);
       setFormError(err.message || 'Authentication failed. Please verify credentials.');
       toastError(err.message || 'Login failed');
     }
@@ -270,11 +269,28 @@ export const LoginPage = () => {
               </div>
             </div>
 
-            {/* Error Message */}
+            {/* Error Message + Optional Resend Verification Action */}
             {formError && (
-              <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800 animate-fadeIn">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <div className="font-semibold leading-relaxed">{formError}</div>
+              <div className={`mb-5 p-3.5 rounded-xl border text-xs animate-fadeIn ${
+                needsConfirmation ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    needsConfirmation ? 'text-amber-600' : 'text-rose-600'
+                  }`} />
+                  <div className="font-semibold leading-relaxed">{formError}</div>
+                </div>
+                {needsConfirmation && (
+                  <button
+                    type="button"
+                    onClick={handleResendConfirmation}
+                    disabled={resending}
+                    className="mt-3 w-full py-2 px-3 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>{resending ? 'Sending verification link...' : 'Resend Confirmation Email'}</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -337,30 +353,6 @@ export const LoginPage = () => {
                 <span>Sign In as {activeRoleCard.title}</span>
               </button>
             </form>
-
-            {/* Role Demo Credentials Fill Button */}
-            <div className="mt-6 pt-5 border-t border-slate-100">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-                <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-maroon-700" />
-                  <span>Demo Credentials</span>
-                </span>
-                <span className="text-[10px] text-slate-400 font-mono font-normal truncate max-w-[170px]">
-                  {activeRoleCard.demoCredentials.email}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleFillDemoCredentials(activeRoleCard)}
-                className="w-full py-2.5 px-3 bg-maroon-50 hover:bg-maroon-100 border border-maroon-200 text-maroon-900 text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-2xs"
-              >
-                <Sparkles className="w-4 h-4 text-maroon-700 shrink-0" />
-                <span className="truncate">
-                  Fill Demo Credentials ({activeRoleCard.demoCredentials.name})
-                </span>
-              </button>
-            </div>
 
             {/* Student Registration Link: ONLY for Student */}
             {activeRoleCard.hasRegistration && (

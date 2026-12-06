@@ -5,21 +5,39 @@ const { STATUS } = require('../constants/status');
 
 const reportService = {
   async getDashboardMetrics(user, filters = {}) {
-    const queryFilters = { ...filters };
+    const queryFilters = {};
 
-    // Role-based scoping
+    // Role-based scoping (strip untrusted query overrides per role)
     if (user.role === ROLES.STUDENT) {
       queryFilters.student_id = user.user_id;
-    } else if (user.role === ROLES.HOD) {
-      // HOD metrics scoped to department if assigned
-      if (user.dept_id) {
-        queryFilters.dept_id = user.dept_id;
+    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+      if (!user.dept_id) {
+        throw Object.assign(
+          new Error(`Access denied: ${user.role} account has no assigned department.`),
+          { statusCode: 403 }
+        );
       }
+      queryFilters.dept_id = user.dept_id;
+      if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
+      if (filters.status) queryFilters.status = filters.status;
     } else if (user.role === ROLES.COORDINATOR) {
-      const assignment = await db.getCoordinatorCategory(user.user_id);
-      if (assignment) {
-        queryFilters.category_id = assignment.category_id;
+      const assignment = db.getCoordinatorCategory
+        ? await db.getCoordinatorCategory(user.user_id)
+        : null;
+      if (!assignment) {
+        throw Object.assign(
+          new Error('Access denied: Coordinator has no assigned category.'),
+          { statusCode: 403 }
+        );
       }
+      queryFilters.category_id = assignment.category_id;
+      if (filters.status) queryFilters.status = filters.status;
+    } else {
+      // Admin may apply optional query filters across institution
+      if (filters.dept_id) queryFilters.dept_id = Number(filters.dept_id);
+      if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
+      if (filters.status) queryFilters.status = filters.status;
+      if (filters.student_id) queryFilters.student_id = Number(filters.student_id);
     }
 
     const achievements = await db.getAchievements(queryFilters);
@@ -49,10 +67,11 @@ const reportService = {
     return metrics;
   },
 
-  async logReportExport({ reportType, filtersApplied }, user) {
+  async logReportExport({ reportType, format, filtersApplied }, user) {
     return await db.logReport({
       generatedBy: user.user_id,
       reportType: reportType || 'ACHIEVEMENT_REPORT',
+      format: format || reportType || 'ACHIEVEMENT_REPORT',
       filtersApplied: filtersApplied || {},
     });
   },

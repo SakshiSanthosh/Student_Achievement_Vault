@@ -3,7 +3,6 @@ import { userService } from '../../services/userService';
 import { useToast } from '../../context/ToastContext';
 import { DataTable } from '../../components/tables/DataTable';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
-import { createAvatarSvg, INITIAL_DEPARTMENTS } from '../../data/mockData';
 import {
   Users,
   UserPlus,
@@ -16,11 +15,19 @@ import {
   Filter,
   X,
   Lock,
+  Building2,
 } from 'lucide-react';
 
 export const ManageUsersPage = () => {
   const { success, error: toastError } = useToast();
   const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [coordAssignments, setCoordAssignments] = useState([]);
+  const [eligibleCoordinators, setEligibleCoordinators] = useState([]);
+  const [selectedCoordinatorByCat, setSelectedCoordinatorByCat] = useState({});
+  const [assigningCategory, setAssigningCategory] = useState(null);
+  const [newDeptName, setNewDeptName] = useState('');
+  const [savingDept, setSavingDept] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -35,7 +42,8 @@ export const ManageUsersPage = () => {
     usn_or_emp_id: '',
     email: '',
     role: 'STUDENT',
-    department: INITIAL_DEPARTMENTS[0]?.dept_name || 'Computer Science and Engineering',
+    dept_id: 2,
+    department: 'AI-DS',
     year_of_study: '1',
   });
 
@@ -46,8 +54,73 @@ export const ManageUsersPage = () => {
     targetUser: null,
   });
 
-  const loadData = () => {
-    setUsers(userService.getUsers());
+  const loadData = async () => {
+    try {
+      const [userList, deptList, assignments, eligible] = await Promise.all([
+        userService.getUsers(),
+        userService.getDepartments(),
+        userService.getCoordinatorCategories().catch(() => []),
+        userService.getEligibleCoordinators().catch(() => []),
+      ]);
+      setUsers(Array.isArray(userList) ? userList : []);
+      if (Array.isArray(deptList) && deptList.length > 0) {
+        setDepartments(deptList);
+      }
+      setCoordAssignments(Array.isArray(assignments) ? assignments : []);
+      setEligibleCoordinators(Array.isArray(eligible) ? eligible : []);
+    } catch (err) {
+      toastError(err.message || 'Unable to load users.');
+    }
+  };
+
+  const handleAssignCoordinator = async (categoryId) => {
+    const coordinatorId = selectedCoordinatorByCat[categoryId];
+    if (!coordinatorId) {
+      toastError('Please select a staff member to assign.');
+      return;
+    }
+    setAssigningCategory(categoryId);
+    try {
+      await userService.assignCoordinatorCategory(categoryId, coordinatorId);
+      success('Coordinator category assignment updated.');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Unable to assign coordinator.');
+    } finally {
+      setAssigningCategory(null);
+    }
+  };
+
+  const handleUnassignCoordinator = async (categoryId) => {
+    setAssigningCategory(categoryId);
+    try {
+      await userService.removeCoordinatorAssignment(categoryId);
+      success('Coordinator assignment removed.');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Unable to remove assignment.');
+    } finally {
+      setAssigningCategory(null);
+    }
+  };
+
+  const handleCreateDepartment = async (e) => {
+    e.preventDefault();
+    if (!newDeptName.trim()) {
+      toastError('Department name is required.');
+      return;
+    }
+    setSavingDept(true);
+    try {
+      await userService.createDepartment(newDeptName.trim());
+      setNewDeptName('');
+      success('Department added successfully.');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Failed to add department.');
+    } finally {
+      setSavingDept(false);
+    }
   };
 
   useEffect(() => {
@@ -75,12 +148,14 @@ export const ManageUsersPage = () => {
 
   const handleOpenAdd = () => {
     setEditingUser(null);
+    const defaultDept = departments[0] || { dept_id: 2, dept_name: 'AI-DS' };
     setFormData({
       name: '',
       usn_or_emp_id: '',
       email: '',
       role: 'STUDENT',
-      department: INITIAL_DEPARTMENTS[0]?.dept_name || 'Computer Science and Engineering',
+      dept_id: defaultDept.dept_id,
+      department: defaultDept.dept_name,
       year_of_study: '1',
     });
     setIsModalOpen(true);
@@ -88,18 +163,20 @@ export const ManageUsersPage = () => {
 
   const handleOpenEdit = (user) => {
     setEditingUser(user);
+    const matchedDept = departments.find(d => d.dept_id === user.dept_id || d.dept_name === user.department) || departments[0];
     setFormData({
       name: user.name,
       usn_or_emp_id: user.usn_or_emp_id || '',
-      email: user.email,
+      email: user.email || '',
       role: user.role,
-      department: user.department || INITIAL_DEPARTMENTS[0]?.dept_name || 'Computer Science and Engineering',
+      dept_id: matchedDept?.dept_id || user.dept_id || 2,
+      department: matchedDept?.dept_name || user.department || 'AI-DS',
       year_of_study: String(user.year_of_study || '1'),
     });
     setIsModalOpen(true);
   };
 
-  const handleSaveUser = (e) => {
+  const handleSaveUser = async (e) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.email.trim() || !formData.usn_or_emp_id.trim()) {
       toastError('Please complete all required user fields.');
@@ -108,50 +185,50 @@ export const ManageUsersPage = () => {
 
     try {
       if (editingUser) {
-        userService.updateUser(editingUser.user_id, {
+        await userService.updateUser(editingUser.user_id, {
           name: formData.name.trim(),
           usn_or_emp_id: formData.usn_or_emp_id.trim().toUpperCase(),
           email: formData.email.trim().toLowerCase(),
           role: formData.role,
-          department: formData.department,
+          dept_id: Number(formData.dept_id) || 2,
           year_of_study: formData.role === 'STUDENT' ? Number(formData.year_of_study) : null,
         });
         success(`User ${formData.name} updated successfully!`);
       } else {
-        const photo = createAvatarSvg(formData.name, formData.role === 'HOD' ? '#0B2545' : (formData.role === 'ADMIN' ? '#5C1227' : '#8B1A3A'));
-        userService.createUser({
+        await userService.createUser({
           name: formData.name.trim(),
           usn_or_emp_id: formData.usn_or_emp_id.trim().toUpperCase(),
           email: formData.email.trim().toLowerCase(),
           role: formData.role,
-          department: formData.department,
+          dept_id: Number(formData.dept_id) || 2,
           year_of_study: formData.role === 'STUDENT' ? Number(formData.year_of_study) : null,
-          photo_url: photo,
-          password: 'Password@123',
         });
-        success(`User ${formData.name} created successfully with default password.`);
+        success(`User ${formData.name} provisioned successfully.`);
       }
       setIsModalOpen(false);
-      loadData();
+      await loadData();
     } catch (err) {
       toastError(err.message || 'Operation failed.');
     }
   };
 
-  const handleConfirmAction = () => {
+  const handleConfirmAction = async () => {
     const { actionType, targetUser } = confirmModal;
     if (!targetUser) return;
 
-    if (actionType === 'TOGGLE_STATUS') {
-      userService.toggleUserStatus(targetUser.user_id);
-      success(`User ${targetUser.name} is now ${targetUser.is_active ? 'Deactivated' : 'Activated'}.`);
-    } else if (actionType === 'RESET_PASSWORD') {
-      const res = userService.adminResetPassword(targetUser.user_id, 'Password@123');
-      success(`Password reset for ${targetUser.name}: Password@123`);
+    try {
+      if (actionType === 'TOGGLE_STATUS') {
+        await userService.toggleUserStatus(targetUser.user_id);
+        success(`User ${targetUser.name} is now ${targetUser.is_active ? 'Deactivated' : 'Activated'}.`);
+      } else if (actionType === 'RESET_PASSWORD') {
+        await userService.adminResetPassword(targetUser.user_id, 'Password@123');
+        success(`Password reset for ${targetUser.name}: Password@123`);
+      }
+      setConfirmModal({ isOpen: false, actionType: null, targetUser: null });
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Action failed.');
     }
-
-    setConfirmModal({ isOpen: false, actionType: null, targetUser: null });
-    loadData();
   };
 
   const columns = [
@@ -356,6 +433,137 @@ export const ManageUsersPage = () => {
         emptyMessage="No institutional users match your query."
       />
 
+      {/* Coordinator Category Assignments */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 font-display flex items-center gap-2">
+              <Shield className="w-4 h-4 text-maroon-700" />
+              <span>Coordinator Category Assignments</span>
+            </h3>
+            <p className="text-xs text-slate-500">
+              Assign active Coordinator/Faculty accounts to verify specific achievement categories.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {coordAssignments.map((item) => (
+            <div
+              key={item.category_id}
+              className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-900">{item.category_name}</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    item.coordinator
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}
+                >
+                  {item.coordinator ? 'Assigned' : 'Unassigned'}
+                </span>
+              </div>
+
+              {item.coordinator ? (
+                <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {item.coordinator.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {item.coordinator.email}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={assigningCategory === item.category_id}
+                    onClick={() => handleUnassignCoordinator(item.category_id)}
+                    className="px-2.5 py-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 italic">No coordinator assigned yet.</p>
+              )}
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={selectedCoordinatorByCat[item.category_id] || ''}
+                  onChange={(e) =>
+                    setSelectedCoordinatorByCat((prev) => ({
+                      ...prev,
+                      [item.category_id]: e.target.value,
+                    }))
+                  }
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+                >
+                  <option value="">Select staff user...</option>
+                  {eligibleCoordinators.map((coord) => (
+                    <option key={coord.user_id} value={coord.user_id}>
+                      {coord.name} ({coord.usn_or_emp_id})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={assigningCategory === item.category_id || !selectedCoordinatorByCat[item.category_id]}
+                  onClick={() => handleAssignCoordinator(item.category_id)}
+                  className="px-3 py-1.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl transition disabled:opacity-50"
+                >
+                  {assigningCategory === item.category_id ? '...' : 'Assign'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Institutional Departments Management */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 font-display flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-maroon-700" />
+              <span>Institutional Departments ({departments.length})</span>
+            </h3>
+            <p className="text-xs text-slate-500">
+              Manage active academic departments available across registration, user provisioning, and HOD scoping.
+            </p>
+          </div>
+          <form onSubmit={handleCreateDepartment} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newDeptName}
+              onChange={(e) => setNewDeptName(e.target.value)}
+              placeholder="New department name..."
+              className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            />
+            <button
+              type="submit"
+              disabled={savingDept}
+              className="px-3.5 py-1.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl transition disabled:opacity-50"
+            >
+              {savingDept ? 'Adding...' : 'Add Dept'}
+            </button>
+          </form>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {departments.map((d) => (
+            <span
+              key={d.dept_id}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+            >
+              <span className="text-[10px] font-mono text-slate-400">#{d.dept_id}</span>
+              <span>{d.dept_name}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
       {/* Add / Edit User Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-fadeIn">
@@ -416,7 +624,7 @@ export const ManageUsersPage = () => {
                     required
                     value={formData.usn_or_emp_id}
                     onChange={(e) => setFormData({ ...formData, usn_or_emp_id: e.target.value.toUpperCase() })}
-                    placeholder="4SU26XX000 or EMP-101"
+                    placeholder="4MW24AD055 or EMP-101"
                     className="w-full px-3.5 py-2 text-xs font-mono uppercase border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
                   />
                 </div>
@@ -441,12 +649,19 @@ export const ManageUsersPage = () => {
                   Department
                 </label>
                 <select
-                  value={formData.department}
-                  onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                  value={formData.dept_id}
+                  onChange={(e) => {
+                    const selected = departments.find(d => String(d.dept_id) === String(e.target.value));
+                    setFormData({
+                      ...formData,
+                      dept_id: Number(e.target.value),
+                      department: selected?.dept_name || formData.department,
+                    });
+                  }}
                   className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
                 >
-                  {INITIAL_DEPARTMENTS.map(d => (
-                    <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+                  {departments.map(d => (
+                    <option key={d.dept_id} value={d.dept_id}>{d.dept_name}</option>
                   ))}
                 </select>
               </div>

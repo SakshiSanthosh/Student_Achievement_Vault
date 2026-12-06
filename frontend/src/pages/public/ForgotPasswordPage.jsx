@@ -1,22 +1,18 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useToast } from '../../context/ToastContext';
 import { authService } from '../../services/authService';
 import { Award, KeyRound, Mail, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export const ForgotPasswordPage = () => {
   const { success, error: toastError } = useToast();
-  const navigate = useNavigate();
 
-  const [step, setStep] = useState(1); // 1: Email, 2: New Password
+  const [sent, setSent] = useState(false);
   const [email, setEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [otp, setOtp] = useState('849201'); // Pre-filled simulated OTP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSendCode = (e) => {
+  const handleSendResetLink = async (e) => {
     e.preventDefault();
     setError('');
     if (!email.trim()) {
@@ -26,38 +22,12 @@ export const ForgotPasswordPage = () => {
 
     try {
       setLoading(true);
-      authService.requestPasswordReset(email);
-      success('Verification code simulated to your email.');
-      setStep(2);
+      await authService.requestPasswordReset(email);
+      success('Password reset instructions sent to your institutional email.');
+      setSent(true);
     } catch (err) {
-      setError(err.message);
-      toastError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResetPassword = (e) => {
-    e.preventDefault();
-    setError('');
-
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      authService.resetPasswordWithToken(email, newPassword);
-      success('Password successfully reset! You can now log in.');
-      navigate('/login');
-    } catch (err) {
-      setError(err.message);
-      toastError(err.message);
+      setError(err.message || 'Unable to process password reset request.');
+      toastError(err.message || 'Password reset failed');
     } finally {
       setLoading(false);
     }
@@ -91,8 +61,8 @@ export const ForgotPasswordPage = () => {
             </div>
           )}
 
-          {step === 1 ? (
-            <form onSubmit={handleSendCode} className="space-y-4">
+          {!sent ? (
+            <form onSubmit={handleSendResetLink} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Registered Email Address
@@ -109,7 +79,7 @@ export const ForgotPasswordPage = () => {
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                  Enter the email associated with your student or coordinator record. We will issue a 6-digit recovery code.
+                  Enter the email associated with your institutional account. Supabase Auth will send a secure password recovery link.
                 </p>
               </div>
 
@@ -123,65 +93,26 @@ export const ForgotPasswordPage = () => {
                 ) : (
                   <KeyRound className="w-4 h-4" />
                 )}
-                <span>Send Verification Code</span>
+                <span>Send Password Reset Email</span>
               </button>
             </form>
           ) : (
-            <form onSubmit={handleResetPassword} className="space-y-4">
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Simulated OTP sent to <strong>{email}</strong></span>
+            <div className="space-y-4 text-center">
+              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-xs flex flex-col items-center gap-2">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+                <p className="font-bold">Check your inbox</p>
+                <p className="leading-relaxed">
+                  If <strong>{email}</strong> is registered, a password reset link has been sent via Supabase Auth.
+                </p>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Verification Code (Simulated)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  className="w-full px-3.5 py-2 text-xs font-mono tracking-widest bg-slate-50 border border-slate-200 rounded-xl text-center focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  New Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Confirm New Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter new password"
-                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
-                />
-              </div>
-
               <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 px-4 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-md transition disabled:opacity-50"
+                type="button"
+                onClick={() => setSent(false)}
+                className="text-xs font-semibold text-maroon-700 hover:underline"
               >
-                Set New Password &amp; Sign In
+                Try a different email address
               </button>
-            </form>
+            </div>
           )}
 
           <div className="mt-6 pt-5 border-t border-slate-100 text-center">

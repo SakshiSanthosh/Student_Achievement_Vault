@@ -17,6 +17,60 @@ const posterController = {
   },
 
   /**
+   * POST /api/v1/posters/templates
+   */
+  async createTemplate(req, res, next) {
+    try {
+      const data = await posterService.createTemplate(req.body, req.user);
+      successResponse(res, data, 'Poster template created successfully.', 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PUT /api/v1/posters/templates/:templateId
+   */
+  async updateTemplate(req, res, next) {
+    try {
+      const templateId = Number(req.params.templateId);
+      if (!templateId || isNaN(templateId)) return errorResponse(res, 'Invalid template ID.', 400);
+      const data = await posterService.updateTemplate(templateId, req.body, req.user);
+      successResponse(res, data, 'Poster template updated successfully.');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PATCH /api/v1/posters/templates/:templateId/toggle
+   */
+  async toggleTemplateStatus(req, res, next) {
+    try {
+      const templateId = Number(req.params.templateId);
+      if (!templateId || isNaN(templateId)) return errorResponse(res, 'Invalid template ID.', 400);
+      const data = await posterService.toggleTemplateStatus(templateId, req.user);
+      successResponse(res, data, 'Poster template status updated.');
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * DELETE /api/v1/posters/templates/:templateId
+   */
+  async deleteTemplate(req, res, next) {
+    try {
+      const templateId = Number(req.params.templateId);
+      if (!templateId || isNaN(templateId)) return errorResponse(res, 'Invalid template ID.', 400);
+      await posterService.deleteTemplate(templateId, req.user);
+      successResponse(res, { deleted: true, template_id: templateId });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/v1/posters
    * Query: ?achievement_id=&generated_by=
    */
@@ -105,7 +159,19 @@ const posterController = {
       if (!data.is_published) {
         return errorResponse(res, 'This poster is not currently published.', 403);
       }
-      successResponse(res, data);
+
+      const responseData = { ...data };
+      if (!responseData.poster_url && responseData.poster_file_id && String(responseData.poster_file_id).startsWith('sb:posters/')) {
+        try {
+          const storageService = require('../integrations/supabase/storageService');
+          const path = String(responseData.poster_file_id).replace(/^sb:posters\//, '');
+          responseData.poster_url = await storageService.getSignedUrl(storageService.BUCKETS.POSTERS, path, 86400);
+        } catch (e) {
+          // keep fallback
+        }
+      }
+
+      successResponse(res, responseData);
     } catch (err) {
       next(err);
     }

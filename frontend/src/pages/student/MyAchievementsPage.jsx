@@ -39,11 +39,16 @@ export const MyAchievementsPage = () => {
 
   // Selected item for details modal
   const [selectedItem, setSelectedItem] = useState(null);
+  const [currentVerification, setCurrentVerification] = useState(null);
 
-  const loadData = () => {
+  const loadData = async () => {
     if (!user) return;
-    const list = achievementService.getAchievementsByStudent(user.user_id);
-    setAchievements(list);
+    try {
+      const list = await achievementService.getAchievementsByStudent(user.user_id);
+      setAchievements(Array.isArray(list) ? list : []);
+    } catch (err) {
+      toastError(err.message || 'Unable to load achievements.');
+    }
   };
 
   useEffect(() => {
@@ -52,14 +57,35 @@ export const MyAchievementsPage = () => {
     return () => window.removeEventListener('vault_storage_update', loadData);
   }, [user]);
 
+  useEffect(() => {
+    if (!selectedItem?.achievement_id) {
+      setCurrentVerification(null);
+      return;
+    }
+    let active = true;
+    achievementService.getVerifications(selectedItem.achievement_id)
+      .then((history) => {
+        if (!active) return;
+        const latest = Array.isArray(history) ? history[0] : history;
+        setCurrentVerification(latest || null);
+      })
+      .catch(() => {
+        if (active) setCurrentVerification(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedItem?.achievement_id]);
+
   // Filtered records
   const filteredAchievements = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return achievements.filter(item => {
       const matchSearch =
-        search.trim() === '' ||
-        item.title.toLowerCase().includes(search.toLowerCase()) ||
-        item.category.toLowerCase().includes(search.toLowerCase()) ||
-        item.position.toLowerCase().includes(search.toLowerCase());
+        q === '' ||
+        (item.title || '').toLowerCase().includes(q) ||
+        (item.category || '').toLowerCase().includes(q) ||
+        (item.position || '').toLowerCase().includes(q);
 
       const matchStatus = statusFilter === 'All' || item.status === statusFilter;
       const matchCategory = categoryFilter === 'All' || item.category === categoryFilter;
@@ -74,13 +100,7 @@ export const MyAchievementsPage = () => {
     navigate(`/student/add-achievement?editId=${item.achievement_id}`);
   };
 
-  // Get verification record for remarks
-  const getVerificationForSelected = () => {
-    if (!selectedItem) return null;
-    return achievementService.getVerifications(selectedItem.achievement_id);
-  };
-
-  const currentVerification = getVerificationForSelected();
+  // Verification remarks loaded via useEffect into currentVerification state
 
   const isTeamLead = selectedItem?.type === 'Team'
     ? (selectedItem.uploaded_by === user?.user_id ||
@@ -170,8 +190,7 @@ export const MyAchievementsPage = () => {
             <option value="Sports">Sports</option>
             <option value="Cultural">Cultural</option>
             <option value="Academic">Academic</option>
-            <option value="Internship">Internship</option>
-            <option value="Certification">Certification</option>
+            <option value="Other">Other</option>
           </select>
 
           {(search || statusFilter !== 'All' || categoryFilter !== 'All') && (
@@ -229,10 +248,10 @@ export const MyAchievementsPage = () => {
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span className="font-semibold text-maroon-700">{item.position}</span>
+                <span className="font-semibold text-maroon-700">{item.position || 'Participant'}</span>
                 <span className="flex items-center gap-1">
                   <Calendar className="w-3 h-3 text-slate-400" />
-                  {item.achievement_date}
+                  {item.achievement_date || 'Date N/A'}
                 </span>
               </div>
             </div>
@@ -269,10 +288,10 @@ export const MyAchievementsPage = () => {
                       </div>
                     )}
                   </td>
-                  <td className="py-3.5 px-4 text-slate-600">{item.category}</td>
-                  <td className="py-3.5 px-4 text-slate-600">{item.level}</td>
-                  <td className="py-3.5 px-4 font-medium text-maroon-700">{item.position}</td>
-                  <td className="py-3.5 px-4 text-slate-500">{item.achievement_date}</td>
+                  <td className="py-3.5 px-4 text-slate-600">{item.category || 'Other'}</td>
+                  <td className="py-3.5 px-4 text-slate-600">{item.level || 'N/A'}</td>
+                  <td className="py-3.5 px-4 font-medium text-maroon-700">{item.position || 'Participant'}</td>
+                  <td className="py-3.5 px-4 text-slate-500">{item.achievement_date || 'N/A'}</td>
                   <td className="py-3.5 px-4">
                     <StatusChip status={item.status} size="sm" />
                   </td>

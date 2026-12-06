@@ -77,6 +77,63 @@ describe('Poster Management & Scoped Reporting Workflows', () => {
         statusCode: 409,
       });
     });
+
+    test('links multiple verified achievements when achievement_ids array is provided', async () => {
+      db.getAchievementById.mockImplementation(async (id) => ({
+        achievement_id: id,
+        status: STATUS.VERIFIED,
+      }));
+      db.createPoster.mockResolvedValue({
+        poster_id: 55,
+        achievement_id: 11,
+        template_id: 1,
+        generated_by: 3,
+      });
+      db.linkPosterAchievement.mockResolvedValue({ id: 1 });
+
+      const coordinatorUser = { user_id: 3, role: ROLES.COORDINATOR };
+      const saved = await posterService.savePoster(
+        { achievement_ids: [11, 12], template_id: 1, edit_data: { headline: 'Team Win' } },
+        coordinatorUser
+      );
+
+      expect(db.createPoster).toHaveBeenCalledWith(
+        expect.objectContaining({ achievement_id: 11, template_id: 1 })
+      );
+      expect(db.linkPosterAchievement).toHaveBeenCalledTimes(2);
+      expect(db.linkPosterAchievement).toHaveBeenCalledWith(55, 11);
+      expect(db.linkPosterAchievement).toHaveBeenCalledWith(55, 12);
+      expect(saved.achievement_ids).toEqual([11, 12]);
+    });
+
+    test('allows coordinator to create, toggle, and delete poster templates', async () => {
+      const coordinatorUser = { user_id: 3, role: ROLES.COORDINATOR };
+      db.createPosterTemplate.mockResolvedValue({
+        template_id: 9,
+        template_name: 'Dept Honors',
+        is_active: true,
+      });
+      db.getPosterTemplateById.mockResolvedValue({
+        template_id: 9,
+        template_name: 'Dept Honors',
+        is_active: true,
+      });
+      db.updatePosterTemplate.mockResolvedValue({
+        template_id: 9,
+        template_name: 'Dept Honors',
+        is_active: false,
+      });
+      db.deletePosterTemplate.mockResolvedValue(true);
+
+      const created = await posterService.createTemplate({ template_name: 'Dept Honors' }, coordinatorUser);
+      expect(created.template_id).toBe(9);
+
+      const toggled = await posterService.toggleTemplateStatus(9, coordinatorUser);
+      expect(toggled.is_active).toBe(false);
+
+      const deleted = await posterService.deleteTemplate(9, coordinatorUser);
+      expect(deleted).toBe(true);
+    });
   });
 
   describe('Report Service (Role-based Scoping)', () => {

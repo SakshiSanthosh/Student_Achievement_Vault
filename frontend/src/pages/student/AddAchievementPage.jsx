@@ -104,8 +104,23 @@ export const AddAchievementPage = () => {
   const cameraInputRef = useRef(null);
 
   // Registered students list for team member lookup
-  const registeredStudents = useMemo(() => {
-    return userService.getUsers().filter((u) => u.role === 'STUDENT' && u.is_active !== false);
+  const [registeredStudents, setRegisteredStudents] = useState([]);
+  const [existingAchievements, setExistingAchievements] = useState([]);
+
+  useEffect(() => {
+    userService.getUsers({ role: 'Student', is_active: true })
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setRegisteredStudents(list.filter((u) => u.role === 'STUDENT' && u.is_active !== false));
+        }
+      })
+      .catch(() => setRegisteredStudents([]));
+
+    achievementService.getAchievements()
+      .then((list) => {
+        if (Array.isArray(list)) setExistingAchievements(list);
+      })
+      .catch(() => setExistingAchievements([]));
   }, []);
 
   // Initialize Team Lead automatically when user is loaded
@@ -129,9 +144,11 @@ export const AddAchievementPage = () => {
 
   // Load existing achievement if in edit / re-submit mode
   useEffect(() => {
-    if (editId) {
-      const existing = achievementService.getAchievementById(editId);
-      if (existing) {
+    if (!editId) return;
+    let active = true;
+    achievementService.getAchievementById(editId)
+      .then((existing) => {
+        if (!active || !existing) return;
         setIsEditMode(true);
         setOriginalItem(existing);
 
@@ -193,10 +210,12 @@ export const AddAchievementPage = () => {
 
         setUploadedCerts(certList);
         setAdditionalPictures(addPics);
-        // Start in Step 1 so the user can verify participation type and proceed
         setCurrentStep(1);
-      }
-    }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [editId, user]);
 
   // Close dropdown on outside click
@@ -521,7 +540,7 @@ export const AddAchievementPage = () => {
     const added = [];
     for (const f of toProcess) {
       const dataUrl = await readFileAsDataUrl(f);
-      added.push({ url: dataUrl, name: f.name, size: f.size });
+      added.push({ file: f, url: dataUrl, name: f.name, size: f.size });
     }
 
     const merged = [...additionalPictures, ...added];
@@ -587,7 +606,7 @@ export const AddAchievementPage = () => {
   // Duplicate Record Protection
   const duplicateRecord = useMemo(() => {
     if (!formData.title.trim() || !formData.achievement_date) return null;
-    const all = achievementService.getAchievements();
+    const all = existingAchievements;
     const cleanTitle = formData.title.trim().toLowerCase();
     const eventDate = formData.achievement_date;
     const currentMemberIds = (formData.members || []).map((m) => m.user_id);
@@ -597,7 +616,7 @@ export const AddAchievementPage = () => {
 
     return (
       all.find((item) => {
-        if (editId && item.achievement_id === editId) return false;
+        if (editId && String(item.achievement_id) === String(editId)) return false;
         const sameTitle = (item.title || '').trim().toLowerCase() === cleanTitle;
         const sameDate = item.achievement_date === eventDate;
         if (!sameTitle || !sameDate) return false;
@@ -609,7 +628,7 @@ export const AddAchievementPage = () => {
         return currentMemberIds.some((id) => otherMemberIds.includes(id));
       }) || null
     );
-  }, [formData.title, formData.achievement_date, formData.members, editId, user]);
+  }, [formData.title, formData.achievement_date, formData.members, editId, user, existingAchievements]);
 
   // Validation before proceeding to Step 4 (Submit)
   const validateForm = () => {
@@ -678,6 +697,10 @@ export const AddAchievementPage = () => {
         members: formData.type === 'Team' ? formData.members : formData.members.slice(0, 1),
         additional_picture_urls: additionalPictures.map((p) => p.url),
         event_photo_url: additionalPictures[0]?.url || null,
+        _certificateFiles: uploadedCerts.map((c) => c.file).filter(Boolean),
+        _eventPhotoFiles: additionalPictures.map((p) => p.file).filter(Boolean),
+        certificate_file_id: originalItem?.certificate_file_id || null,
+        stage_photo_file_id: originalItem?.stage_photo_file_id || null,
         title: formData.title,
         category: formData.category,
         level: formData.level,

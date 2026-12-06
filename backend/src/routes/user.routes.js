@@ -19,8 +19,8 @@ router.get('/:id',     authenticate, ctrl.getUserById);
 // POST /api/v1/users          — Admin only
 router.post('/',       authenticate, requireRole(adminOnly), ctrl.createUser);
 
-// PUT  /api/v1/users/:id      — Admin only
-router.put('/:id',     authenticate, requireRole(adminOnly), ctrl.updateUser);
+// PUT  /api/v1/users/:id      — Self profile update or Admin
+router.put('/:id',     authenticate, ctrl.updateUser);
 
 // PATCH /api/v1/users/:id/status — Admin only
 router.patch('/:id/status', authenticate, requireRole(adminOnly), ctrl.toggleStatus);

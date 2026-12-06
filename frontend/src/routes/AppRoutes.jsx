@@ -10,6 +10,7 @@ import { LandingPage } from '../pages/public/LandingPage';
 import { LoginPage } from '../pages/public/LoginPage';
 import { RegisterPage } from '../pages/public/RegisterPage';
 import { ForgotPasswordPage } from '../pages/public/ForgotPasswordPage';
+import { AuthCallbackPage } from '../pages/public/AuthCallbackPage';
 import { SharedPosterPage } from '../pages/public/SharedPosterPage';
 
 // Student Pages
@@ -44,6 +45,7 @@ export const AppRoutes = () => {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/403" element={<ForbiddenPage />} />
       <Route path="/session-expired" element={<SessionExpiredPage />} />
       <Route path="/share/poster/:posterId" element={<SharedPosterPage />} />
@@ -60,8 +62,8 @@ export const AppRoutes = () => {
         </Route>
       </Route>
 
-      {/* Faculty Protected Routes */}
-      <Route element={<RoleGuard allowedRoles={['FACULTY']} />}>
+      {/* Faculty / Coordinator Protected Routes */}
+      <Route element={<RoleGuard allowedRoles={['FACULTY', 'COORDINATOR']} />}>
         <Route path="/faculty" element={<DashboardLayout />}>
           <Route index element={<Navigate to="/faculty/dashboard" replace />} />
           <Route path="dashboard" element={<FacultyDashboard />} />
@@ -74,10 +76,14 @@ export const AppRoutes = () => {
         </Route>
       </Route>
 
+      {/* Coordinator Path Alias */}
+      <Route path="/coordinator/*" element={<Navigate to="/faculty/dashboard" replace />} />
+
       {/* HOD Protected Routes */}
       <Route element={<RoleGuard allowedRoles={['HOD']} />}>
         <Route path="/hod" element={<DashboardLayout />}>
-          <Route index element={<Navigate to="/hod/reports" replace />} />
+          <Route index element={<Navigate to="/hod/dashboard" replace />} />
+          <Route path="dashboard" element={<FacultyDashboard />} />
           <Route path="reports" element={<ReportsPage />} />
         </Route>
       </Route>
@@ -88,6 +94,8 @@ export const AppRoutes = () => {
           <Route index element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="dashboard" element={<AdminDashboard />} />
           <Route path="manage-users" element={<ManageUsersPage />} />
+          <Route path="poster-templates" element={<PosterTemplatesPage />} />
+          <Route path="reports" element={<ReportsPage />} />
         </Route>
       </Route>
 

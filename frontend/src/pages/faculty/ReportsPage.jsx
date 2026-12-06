@@ -3,10 +3,10 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { achievementService } from '../../services/achievementService';
 import { reportService } from '../../services/reportService';
+import { userService } from '../../services/userService';
 import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
 import { StatusChip } from '../../components/common/StatusChip';
 import { DataTable } from '../../components/tables/DataTable';
-import { INITIAL_DEPARTMENTS, INITIAL_CATEGORIES } from '../../data/mockData';
 import {
   FileSpreadsheet,
   Download,
@@ -27,6 +27,15 @@ export const ReportsPage = () => {
 
   const [achievements, setAchievements] = useState([]);
   const [reportLogs, setReportLogs] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [categories, setCategories] = useState([]);
+
+  const isHod = (user?.role || '').toUpperCase() === 'HOD';
+  const hodDeptName = useMemo(() => {
+    if (!isHod) return '';
+    const found = departments.find((d) => Number(d.dept_id) === Number(user?.dept_id));
+    return found?.dept_name || user?.department || '';
+  }, [isHod, departments, user]);
 
   // Report filters
   const [category, setCategory] = useState('All');
@@ -39,9 +48,37 @@ export const ReportsPage = () => {
   const [usn, setUsn] = useState('');
   const [format, setFormat] = useState('PDF'); // 'PDF' | 'Excel'
 
-  const loadData = () => {
-    setAchievements(achievementService.getAchievements());
-    setReportLogs(reportService.getReportLogs());
+  useEffect(() => {
+    if (isHod && hodDeptName) {
+      setDepartment(hodDeptName);
+    }
+  }, [isHod, hodDeptName]);
+
+  const availableYears = useMemo(() => {
+    const years = new Set(['2026', '2025', '2024', '2023']);
+    achievements.forEach((a) => {
+      if (a.achievement_date && String(a.achievement_date).length >= 4) {
+        years.add(String(a.achievement_date).slice(0, 4));
+      }
+    });
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [achievements]);
+
+  const loadData = async () => {
+    try {
+      const [achs, logs, depts, cats] = await Promise.all([
+        achievementService.getAchievements(),
+        reportService.getReportLogs(),
+        userService.getDepartments(),
+        userService.getCategories(),
+      ]);
+      setAchievements(Array.isArray(achs) ? achs : []);
+      setReportLogs(Array.isArray(logs) ? logs : []);
+      setDepartments(Array.isArray(depts) ? depts : []);
+      setCategories(Array.isArray(cats) ? cats : []);
+    } catch (err) {
+      console.error('Failed to load reports data:', err);
+    }
   };
 
   useEffect(() => {
@@ -111,7 +148,7 @@ export const ReportsPage = () => {
     setUsn('');
   };
 
-  const handleGenerateAndDownload = () => {
+  const handleGenerateAndDownload = async () => {
     if (filteredData.length === 0) {
       toastError('No records match the selected report criteria.');
       return;
@@ -127,27 +164,30 @@ export const ReportsPage = () => {
       exportToPdf(filteredData, filename, reportTitle, deptDisplay);
     }
 
-    // Log the report in browser audit history
-    reportService.logReport(
-      {
-        filters: {
-          category,
-          department,
-          level,
-          status,
-          year,
-          type,
-          studentName: studentName.trim(),
-          usn: usn.trim(),
+    try {
+      await reportService.logReport(
+        {
+          filters: {
+            category,
+            department,
+            level,
+            status,
+            year,
+            type,
+            studentName: studentName.trim(),
+            usn: usn.trim(),
+          },
+          format,
+          record_count: filteredData.length,
         },
-        format,
-        record_count: filteredData.length,
-      },
-      user
-    );
+        user
+      );
+      await loadData();
+    } catch (err) {
+      console.warn('Report audit log notice:', err.message);
+    }
 
     success(`Generated and downloaded ${format} report (${filteredData.length} records).`);
-    loadData();
   };
 
   const columns = [
@@ -242,7 +282,7 @@ export const ReportsPage = () => {
       header: 'Date',
       key: 'achievement_date',
       sortable: true,
-      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date}</span>,
+      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date || 'N/A'}</span>,
     },
     {
       header: 'Status',
@@ -276,16 +316,24 @@ export const ReportsPage = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Department */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Department
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Department
+              </label>
+              {isHod && hodDeptName && (
+                <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                  HOD Scoped
+                </span>
+              )}
+            </div>
             <select
               value={department}
+              disabled={isHod && Boolean(hodDeptName)}
               onChange={(e) => setDepartment(e.target.value)}
-              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+              className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden disabled:opacity-75 disabled:cursor-not-allowed"
             >
-              <option value="All">All Departments</option>
-              {INITIAL_DEPARTMENTS.map((d) => (
+              {!isHod && <option value="All">All Departments</option>}
+              {departments.map((d) => (
                 <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
               ))}
             </select>
@@ -302,7 +350,7 @@ export const ReportsPage = () => {
               className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
             >
               <option value="All">All Categories</option>
-              {INITIAL_CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c.category_id} value={c.category_name}>{c.category_name}</option>
               ))}
             </select>
@@ -354,9 +402,9 @@ export const ReportsPage = () => {
               className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
             >
               <option value="All">All Years</option>
-              <option value="2025">2025</option>
-              <option value="2024">2024</option>
-              <option value="2023">2023</option>
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>{yr}</option>
+              ))}
             </select>
           </div>
 

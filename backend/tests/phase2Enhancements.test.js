@@ -101,8 +101,8 @@ describe('Phase 2 Implementation Enhancements & Regression Tests', () => {
     test('getAchievementById allows non-lead team member to view shared record', async () => {
       db.getAchievementById.mockResolvedValue(sharedTeamAchievement);
       db.getTeamMembers.mockResolvedValue([
-        { student_id: 10, users: { name: 'Suhas Rao', usn_or_emp_id: '4SU22CS001' } },
-        { student_id: 11, users: { name: 'Ananya Rao', usn_or_emp_id: '4SU22CS002' } },
+        { student_id: 10, users: { name: 'Suhas Rao', usn_or_emp_id: '4MW24AD055' } },
+        { student_id: 11, users: { name: 'Ananya Rao', usn_or_emp_id: '4MW24CS091' } },
       ]);
 
       const result = await achievementService.getAchievementById(501, teamMemberUser);
@@ -395,6 +395,78 @@ describe('Phase 2 Implementation Enhancements & Regression Tests', () => {
         statusCode: 400,
         message: expect.stringContaining('Maximum of 20 recipients permitted'),
       });
+    });
+  });
+
+  // =========================================================================
+  // 5. PHASE 3 SECURITY REGRESSIONS: FILE OWNERSHIP, STREAMING & COORDINATOR SCOPE
+  // =========================================================================
+  describe('Phase 3 Security Fixes (File Ownership, Streaming & Category Scoping)', () => {
+    test('blocks another student from uploading/binding a certificate to someone else achievement (403)', async () => {
+      db.getAchievementById.mockResolvedValue({
+        achievement_id: 77,
+        student_id: 18,
+        status: STATUS.PENDING,
+      });
+
+      const attackerReq = {
+        file: { buffer: Buffer.from('pdf'), originalname: 'cert.pdf', mimetype: 'application/pdf' },
+        user: { user_id: 99, role: ROLES.STUDENT },
+        body: { achievement_id: '77' },
+      };
+      const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+      const next = jest.fn();
+
+      await fileController.uploadCertificate(attackerReq, res, next);
+
+      expect(fileService.uploadCertificate).not.toHaveBeenCalled();
+      expect(db.updateAchievement).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+    });
+
+    test('blocks student B from streaming or viewing metadata of student A certificate (403)', async () => {
+      db.getAchievements.mockResolvedValue([
+        {
+          achievement_id: 47,
+          student_id: 18,
+          category_id: 1,
+          certificate_file_id: 'sb:certificates/students/18/CERT_123.pdf',
+          team_id: null,
+        },
+      ]);
+
+      const studentBReq = {
+        params: { fileId: 'sb:certificates/students/18/CERT_123.pdf' },
+        user: { user_id: 99, role: ROLES.STUDENT },
+      };
+      const res = { setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn() };
+      const nextMeta = jest.fn();
+      const nextStream = jest.fn();
+
+      await fileController.getFileMetadata(studentBReq, res, nextMeta);
+      await fileController.streamFile(studentBReq, res, nextStream);
+
+      expect(fileService.getFileMetadata).not.toHaveBeenCalled();
+      expect(fileService.getFileStream).not.toHaveBeenCalled();
+      expect(nextMeta).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+      expect(nextStream).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+    });
+
+    test('blocks coordinator from reading achievement detail outside assigned category (403)', async () => {
+      db.getAchievementById.mockResolvedValue({
+        achievement_id: 47,
+        student_id: 18,
+        category_id: 2,
+        status: STATUS.PENDING,
+      });
+      db.getCoordinatorCategory.mockResolvedValue({
+        coordinator_id: 5,
+        category_id: 1,
+      });
+
+      await expect(
+        achievementService.getAchievementById(47, { user_id: 5, role: ROLES.COORDINATOR })
+      ).rejects.toMatchObject({ statusCode: 403 });
     });
   });
 });

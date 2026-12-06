@@ -5,6 +5,7 @@ import { useToast } from '../../context/ToastContext';
 import { achievementService } from '../../services/achievementService';
 import { templateService } from '../../services/templateService';
 import { posterService } from '../../services/posterService';
+import { userService } from '../../services/userService';
 import { PosterCanvas } from '../../components/posters/PosterCanvas';
 import { SharePosterModal } from '../../components/posters/SharePosterModal';
 import {
@@ -30,7 +31,7 @@ import {
 } from 'lucide-react';
 
 const DEPARTMENTS = ['All', 'CSE', 'ISE', 'ECE', 'ME', 'CV', 'AIML'];
-const CATEGORIES = ['All', 'Technical', 'Cultural', 'Sports', 'Academics', 'Other'];
+const CATEGORIES = ['All', 'Technical', 'Sports', 'Cultural', 'Academic', 'Other'];
 const LEVELS = ['All', 'College', 'State', 'National', 'International'];
 const TYPES = ['All', 'Individual', 'Team'];
 const ITEMS_PER_PAGE = 8;
@@ -49,9 +50,12 @@ export const GeneratePosterPage = () => {
   const [verifiedAchievements, setVerifiedAchievements] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [savedPosters, setSavedPosters] = useState([]);
+  const [departmentOptions, setDepartmentOptions] = useState(DEPARTMENTS);
+  const [categoryOptions, setCategoryOptions] = useState(CATEGORIES);
 
   // Editor states
   const [selectedAchievementId, setSelectedAchievementId] = useState('');
+  const [linkedAchievementIds, setLinkedAchievementIds] = useState([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [editingPosterId, setEditingPosterId] = useState(null);
   const [canvasInitialData, setCanvasInitialData] = useState(null);
@@ -77,18 +81,27 @@ export const GeneratePosterPage = () => {
   const [currentPage, setCurrentPage] = useState(1);
 
   // Load data
-  const loadData = () => {
-    let verified = achievementService.getAchievements({ status: 'Verified' });
-    if (verified.length === 0) {
-      verified = achievementService.getAchievements();
+  const loadData = async () => {
+    try {
+      const [verified, tmpls, posters, depts, cats] = await Promise.all([
+        achievementService.getAchievements({ status: 'Verified' }),
+        templateService.getTemplates(false),
+        posterService.getPosters(),
+        userService.getDepartments(),
+        userService.getCategories(),
+      ]);
+      setVerifiedAchievements(Array.isArray(verified) ? verified : []);
+      setTemplates(Array.isArray(tmpls) ? tmpls : []);
+      setSavedPosters(Array.isArray(posters) ? posters : []);
+      if (Array.isArray(depts) && depts.length > 0) {
+        setDepartmentOptions(['All', ...depts.map(d => d.dept_name)]);
+      }
+      if (Array.isArray(cats) && cats.length > 0) {
+        setCategoryOptions(['All', ...cats.map(c => c.category_name)]);
+      }
+    } catch (err) {
+      toastError(err.message || 'Unable to load verified achievements or posters.');
     }
-    setVerifiedAchievements(verified);
-
-    const tmpls = templateService.getTemplates(false);
-    setTemplates(tmpls);
-
-    const posters = posterService.getPosters();
-    setSavedPosters(posters);
   };
 
   useEffect(() => {
@@ -189,7 +202,13 @@ export const GeneratePosterPage = () => {
 
   // Group achievements into Ready vs Generated
   const { readyList, generatedList } = useMemo(() => {
-    const posterAchIds = new Set(savedPosters.map(p => p.achievement_id));
+    const posterAchIds = new Set();
+    savedPosters.forEach((p) => {
+      if (p.achievement_id) posterAchIds.add(p.achievement_id);
+      if (Array.isArray(p.achievement_ids)) {
+        p.achievement_ids.forEach((id) => posterAchIds.add(id));
+      }
+    });
 
     // Ready = verified achievements without a saved poster
     const ready = verifiedAchievements.filter(a => !posterAchIds.has(a.achievement_id));
@@ -354,6 +373,7 @@ export const GeneratePosterPage = () => {
   const handleStartGenerate = (ach) => {
     const targetTmplId = templates[0]?.template_id || '';
     setSelectedAchievementId(ach.achievement_id);
+    setLinkedAchievementIds([ach.achievement_id]);
     setSelectedTemplateId(targetTmplId);
     setEditingPosterId(null);
 
@@ -368,6 +388,10 @@ export const GeneratePosterPage = () => {
   // Edit existing poster from Generated list
   const handleEditSavedPoster = (poster, ach) => {
     setSelectedAchievementId(poster.achievement_id);
+    const existingLinks = Array.isArray(poster.achievement_ids) && poster.achievement_ids.length > 0
+      ? poster.achievement_ids
+      : (poster.achievement_id ? [poster.achievement_id] : []);
+    setLinkedAchievementIds(existingLinks);
     setSelectedTemplateId(poster.template_id);
     setEditingPosterId(poster.poster_id);
 
@@ -403,13 +427,17 @@ export const GeneratePosterPage = () => {
   };
 
   // Save handler in editor
-  const handleSavePoster = (posterPayload) => {
+  const handleSavePoster = async (posterPayload) => {
     setIsSaving(true);
     try {
-      const saved = posterService.savePoster(
+      const normalizedLinked = Array.from(
+        new Set([selectedAchievementId, ...linkedAchievementIds].filter(Boolean).map(Number))
+      );
+      const saved = await posterService.savePoster(
         {
           poster_id: editingPosterId,
           achievement_id: selectedAchievementId,
+          achievement_ids: normalizedLinked,
           template_id: selectedTemplateId,
           edit_data: posterPayload.edit_data,
           poster_url: posterPayload.poster_url,
@@ -419,7 +447,7 @@ export const GeneratePosterPage = () => {
 
       setEditingPosterId(saved.poster_id);
       success('Poster saved successfully! It is now recorded under Generated posters.');
-      loadData();
+      await loadData();
     } catch (err) {
       toastError(err.message || 'Failed to save poster.');
     } finally {
@@ -535,6 +563,55 @@ export const GeneratePosterPage = () => {
             </button>
           </div>
         </div>
+
+        {/* Multi-Achievement Poster Linker */}
+        {verifiedAchievements.length > 1 && (
+          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-maroon-700" />
+                <span>Linked Verified Achievements ({linkedAchievementIds.length} selected)</span>
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Link multiple verified milestones to feature them on a unified celebration poster.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto pt-1">
+              {verifiedAchievements.map((ach) => {
+                const isPrimary = Number(ach.achievement_id) === Number(selectedAchievementId);
+                const isSelected = isPrimary || linkedAchievementIds.some((id) => Number(id) === Number(ach.achievement_id));
+                return (
+                  <button
+                    key={ach.achievement_id}
+                    type="button"
+                    disabled={isPrimary}
+                    onClick={() => {
+                      setLinkedAchievementIds((prev) =>
+                        isSelected
+                          ? prev.filter((id) => Number(id) !== Number(ach.achievement_id))
+                          : [...prev, ach.achievement_id]
+                      );
+                    }}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                      isSelected
+                        ? 'bg-maroon-50 text-maroon-800 border-maroon-300'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-maroon-200'
+                    } ${isPrimary ? 'opacity-90 cursor-default' : 'cursor-pointer'}`}
+                  >
+                    <span>{ach.student_name || 'Student'}</span>
+                    <span className="text-slate-400">•</span>
+                    <span className="truncate max-w-[180px]">{ach.title}</span>
+                    {isPrimary && (
+                      <span className="text-[9px] font-black uppercase bg-maroon-700 text-white px-1.5 py-0.2 rounded">
+                        Primary
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Live Canvas & Controls */}
         {canvasInitialData && (
@@ -666,7 +743,7 @@ export const GeneratePosterPage = () => {
               onChange={(e) => setDeptFilter(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
             >
-              {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
+              {departmentOptions.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
           </div>
 
@@ -679,7 +756,7 @@ export const GeneratePosterPage = () => {
               onChange={(e) => setCatFilter(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-hidden font-medium"
             >
-              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
 

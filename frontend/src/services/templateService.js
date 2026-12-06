@@ -1,72 +1,45 @@
-import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
-import { INITIAL_POSTER_TEMPLATES } from '../data/mockData';
+import { apiClient } from './apiClient';
+
+function notifyUpdate() {
+  window.dispatchEvent(new CustomEvent('vault_storage_update', { detail: { key: 'API_SYNC' } }));
+}
 
 export const templateService = {
-  getTemplates: (includeInactive = true) => {
-    const list = getFromStorage(STORAGE_KEYS.TEMPLATES, INITIAL_POSTER_TEMPLATES);
+  getTemplates: async (includeInactive = true) => {
+    const list = await apiClient.get('/posters/templates');
+    if (!Array.isArray(list)) return [];
     if (!includeInactive) {
-      return list.filter(t => t.is_active);
+      return list.filter(t => t.is_active !== false);
     }
     return list;
   },
 
-  getTemplateById: (templateId) => {
-    const list = templateService.getTemplates();
-    return list.find(t => t.template_id === templateId) || null;
+  getTemplateById: async (templateId) => {
+    const list = await templateService.getTemplates(true);
+    return list.find(t => String(t.template_id) === String(templateId)) || null;
   },
 
-  createTemplate: (templateData) => {
-    const list = templateService.getTemplates();
-    const newTemplate = {
-      template_id: `TMPL_${Date.now()}`,
-      is_active: true,
-      layout_config: {
-        titleSize: 28,
-        nameSize: 32,
-        photoSize: 180,
-        photoShape: 'circle',
-        headerText: 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
-        subHeaderText: 'SMVITM, BANTAKAL',
-        congratsText: 'HEARTY CONGRATULATIONS',
-        ...(templateData.layout_config || {}),
-      },
-      theme: {
-        bgColor: '#FAF5F5',
-        primaryColor: '#8B1A3A',
-        accentColor: '#D4AF37',
-        textColor: '#1A181B',
-        cardBg: '#FFFFFF',
-        badgeBg: '#8B1A3A',
-        badgeText: '#FFFFFF',
-        fontHeading: 'Outfit',
-        fontBody: 'Inter',
-        ...(templateData.theme || {}),
-      },
-      ...templateData,
-    };
-    const updated = [newTemplate, ...list];
-    saveToStorage(STORAGE_KEYS.TEMPLATES, updated);
-    return newTemplate;
+  createTemplate: async (templateData) => {
+    const created = await apiClient.post('/posters/templates', templateData);
+    notifyUpdate();
+    return created;
   },
 
-  updateTemplate: (templateId, updates) => {
-    const list = templateService.getTemplates();
-    const updated = list.map(t => (t.template_id === templateId ? { ...t, ...updates } : t));
-    saveToStorage(STORAGE_KEYS.TEMPLATES, updated);
-    return updated.find(t => t.template_id === templateId);
+  updateTemplate: async (templateId, updates) => {
+    const updated = await apiClient.put(`/posters/templates/${templateId}`, updates);
+    notifyUpdate();
+    return updated;
   },
 
-  toggleTemplateStatus: (templateId) => {
-    const list = templateService.getTemplates();
-    const updated = list.map(t => (t.template_id === templateId ? { ...t, is_active: !t.is_active } : t));
-    saveToStorage(STORAGE_KEYS.TEMPLATES, updated);
-    return updated.find(t => t.template_id === templateId);
+  toggleTemplateStatus: async (templateId) => {
+    const toggled = await apiClient.patch(`/posters/templates/${templateId}/toggle`);
+    notifyUpdate();
+    return toggled;
   },
 
-  deleteTemplate: (templateId) => {
-    const list = templateService.getTemplates();
-    const updated = list.filter(t => t.template_id !== templateId);
-    saveToStorage(STORAGE_KEYS.TEMPLATES, updated);
-    return true;
+  deleteTemplate: async (templateId) => {
+    const res = await apiClient.delete(`/posters/templates/${templateId}`);
+    notifyUpdate();
+    return res;
   },
 };

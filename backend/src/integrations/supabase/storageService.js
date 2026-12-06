@@ -107,6 +107,55 @@ const storageService = {
   },
 
   /**
+   * Parses sb:<bucket>/<path> or Supabase storage public/sign URLs into { bucket, path }.
+   */
+  parseFileRef(fileRef) {
+    if (!fileRef || typeof fileRef !== 'string') return null;
+    const str = fileRef.trim();
+
+    if (str.startsWith('sb:')) {
+      const cleaned = decodeURIComponent(str.slice(3));
+      const slashIdx = cleaned.indexOf('/');
+      if (slashIdx > 0) {
+        const bucket = cleaned.slice(0, slashIdx);
+        const path = cleaned.slice(slashIdx + 1);
+        if (Object.values(BUCKETS).includes(bucket) && path) {
+          return { bucket, path };
+        }
+      }
+    }
+
+    const storageMatch = str.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/([^?]+)/);
+    if (storageMatch) {
+      const bucket = storageMatch[1];
+      const path = decodeURIComponent(storageMatch[2]);
+      if (Object.values(BUCKETS).includes(bucket) && path) {
+        return { bucket, path };
+      }
+    }
+
+    return null;
+  },
+
+  /**
+   * Resolves a storage file reference (sb: or legacy Supabase Storage URL) to a time-limited signed URL.
+   * Preserves external links (Google Drive, data URLs, etc.).
+   */
+  async resolveAccessibleUrl(fileRef, expiresInSeconds = 3600) {
+    if (!fileRef || typeof fileRef !== 'string') return null;
+    const parsed = this.parseFileRef(fileRef);
+    if (parsed) {
+      try {
+        return await this.getSignedUrl(parsed.bucket, parsed.path, expiresInSeconds);
+      } catch (err) {
+        logger.warn(`Failed to resolve signed URL for [${parsed.bucket}] ${parsed.path}:`, err.message);
+        return null;
+      }
+    }
+    return fileRef;
+  },
+
+  /**
    * Deletes a file from Supabase Storage.
    */
   async deleteFile(bucket, path) {

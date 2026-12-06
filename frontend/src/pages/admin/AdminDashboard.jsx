@@ -17,8 +17,13 @@ export const AdminDashboard = () => {
   const navigate = useNavigate();
   const [users, setUsers] = useState([]);
 
-  const loadData = () => {
-    setUsers(userService.getUsers());
+  const loadData = async () => {
+    try {
+      const list = await userService.getUsers();
+      setUsers(Array.isArray(list) ? list : []);
+    } catch {
+      setUsers([]);
+    }
   };
 
   useEffect(() => {

@@ -104,39 +104,42 @@ export const PosterStudioPage = () => {
     };
   };
 
-  const loadData = () => {
-    // Only VERIFIED achievements are permitted for poster generation!
-    let verified = achievementService.getAchievements({ status: 'Verified' });
-    if (verified.length === 0) {
-      // Graceful fallback to all achievements so poster studio is never empty
-      verified = achievementService.getAchievements();
-    }
-    setVerifiedAchievements(verified);
+  const loadData = async () => {
+    try {
+      const [verified, tmpls, posters] = await Promise.all([
+        achievementService.getAchievements({ status: 'Verified' }),
+        templateService.getTemplates(false),
+        posterService.getPosters(),
+      ]);
 
-    const tmpls = templateService.getTemplates(false); // active templates
-    setTemplates(tmpls);
+      const verifiedList = Array.isArray(verified) ? verified : [];
+      const tmplList = Array.isArray(tmpls) ? tmpls : [];
+      const posterList = Array.isArray(posters) ? posters : [];
 
-    const posters = posterService.getPosters();
-    setSavedPosters(posters);
+      setVerifiedAchievements(verifiedList);
+      setTemplates(tmplList);
+      setSavedPosters(posterList);
 
-    // If query param is passed from pending verification banner
-    const paramAchId = searchParams.get('achievementId');
-    const targetAchId = (paramAchId && verified.some(a => a.achievement_id === paramAchId))
-      ? paramAchId
-      : (selectedAchievementId && verified.some(a => a.achievement_id === selectedAchievementId)
-        ? selectedAchievementId
-        : (verified[0]?.achievement_id || ''));
+      const paramAchId = searchParams.get('achievementId');
+      const targetAchId = (paramAchId && verifiedList.some(a => String(a.achievement_id) === String(paramAchId)))
+        ? paramAchId
+        : (selectedAchievementId && verifiedList.some(a => String(a.achievement_id) === String(selectedAchievementId))
+          ? selectedAchievementId
+          : (verifiedList[0]?.achievement_id || ''));
 
-    const targetTmplId = (selectedTemplateId && tmpls.some(t => t.template_id === selectedTemplateId))
-      ? selectedTemplateId
-      : (tmpls[0]?.template_id || '');
+      const targetTmplId = (selectedTemplateId && tmplList.some(t => String(t.template_id) === String(selectedTemplateId)))
+        ? selectedTemplateId
+        : (tmplList[0]?.template_id || '');
 
-    setSelectedAchievementId(targetAchId);
-    setSelectedTemplateId(targetTmplId);
+      setSelectedAchievementId(targetAchId);
+      setSelectedTemplateId(targetTmplId);
 
-    if (targetAchId && targetTmplId && !editingPosterId) {
-      const init = buildInitialDataFromSelection(targetAchId, targetTmplId, verified, tmpls);
-      if (init) setCanvasInitialData(init);
+      if (targetAchId && targetTmplId && !editingPosterId) {
+        const init = buildInitialDataFromSelection(targetAchId, targetTmplId, verifiedList, tmplList);
+        if (init) setCanvasInitialData(init);
+      }
+    } catch (err) {
+      toastError(err.message || 'Failed to load Poster Studio data.');
     }
   };
 
@@ -154,10 +157,10 @@ export const PosterStudioPage = () => {
   }, [selectedAchievementId, selectedTemplateId, verifiedAchievements, templates]);
 
   // Handle Save
-  const handleSavePoster = (posterPayload) => {
+  const handleSavePoster = async (posterPayload) => {
     setIsSaving(true);
     try {
-      const saved = posterService.savePoster(
+      const saved = await posterService.savePoster(
         {
           poster_id: editingPosterId,
           achievement_id: selectedAchievementId,
@@ -170,7 +173,7 @@ export const PosterStudioPage = () => {
 
       setEditingPosterId(saved.poster_id);
       success('Poster saved successfully! It can be re-edited any time below.');
-      loadData();
+      await loadData();
     } catch (err) {
       toastError(err.message || 'Failed to save poster.');
     } finally {
@@ -201,14 +204,18 @@ export const PosterStudioPage = () => {
   };
 
   // Delete saved poster
-  const handleDeletePoster = (posterId) => {
-    posterService.deletePoster(posterId);
-    if (editingPosterId === posterId) {
-      setEditingPosterId(null);
-      handleRegenerate();
+  const handleDeletePoster = async (posterId) => {
+    try {
+      await posterService.deletePoster(posterId);
+      if (editingPosterId === posterId) {
+        setEditingPosterId(null);
+        handleRegenerate();
+      }
+      success('Poster deleted from vault.');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Failed to delete poster.');
     }
-    success('Poster deleted from vault.');
-    loadData();
   };
 
   const selectedAchievement = verifiedAchievements.find(a => a.achievement_id === selectedAchievementId);

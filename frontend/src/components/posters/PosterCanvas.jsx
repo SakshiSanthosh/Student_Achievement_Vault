@@ -31,7 +31,7 @@ export const PosterCanvas = ({
     subHeaderText: initialData?.subHeaderText || 'SMVITM, BANTAKAL',
     congratsText: initialData?.congratsText || 'HEARTY CONGRATULATIONS',
     studentName: initialData?.studentName || 'Student Name',
-    studentUsn: initialData?.studentUsn || '4SU26XX000',
+    studentUsn: initialData?.studentUsn || '4MW24AD055',
     department: initialData?.department || 'SMVITM, Bantakal',
     title: initialData?.title || 'National Level Hackathon Winner',
     position: initialData?.position || 'First Place',

@@ -1,20 +1,26 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { PhotoUpload } from '../../components/common/PhotoUpload';
-import { INITIAL_DEPARTMENTS } from '../../data/mockData';
-import { Award, UserCheck, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { userService } from '../../services/userService';
+import { authService } from '../../services/authService';
+import { Award, UserCheck, AlertCircle, CheckCircle2, ArrowRight, Mail } from 'lucide-react';
 
 export const RegisterPage = () => {
   const { register, loading } = useAuth();
   const { success, error: toastError } = useToast();
   const navigate = useNavigate();
 
+  const [departments, setDepartments] = useState([
+    { dept_id: 2, dept_name: 'AI-DS' },
+  ]);
+
   const [formData, setFormData] = useState({
     fullName: '',
     usn: '',
-    department: INITIAL_DEPARTMENTS[0]?.dept_name || 'Computer Science and Engineering',
+    dept_id: 2,
+    department: 'AI-DS',
     yearOfStudy: '1',
     email: '',
     password: '',
@@ -22,8 +28,26 @@ export const RegisterPage = () => {
     photo_url: '',
   });
 
+  useEffect(() => {
+    userService.getDepartments()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setDepartments(list);
+          const aids = list.find(d => d.dept_name === 'AI-DS') || list[0];
+          setFormData(prev => ({
+            ...prev,
+            dept_id: aids.dept_id,
+            department: aids.dept_name,
+          }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const [errors, setErrors] = useState({});
   const [generalError, setGeneralError] = useState('');
+  const [verificationState, setVerificationState] = useState(null);
+  const [resendingEmail, setResendingEmail] = useState(false);
 
   const validate = () => {
     const errs = {};
@@ -32,12 +56,12 @@ export const RegisterPage = () => {
       errs.fullName = 'Full Name is required.';
     }
 
-    // USN pattern check: fixed 4MW, 2-digit year, AD branch, 3-digit roll
-    const usnRegex = /^4MW\d{2}AD\d{3}$/i;
+    // USN pattern check: 4MW + 2-digit admission year + 2-letter branch (AI/AD/EC/CS/etc.) + 3-digit roll
+    const usnRegex = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
     if (!formData.usn.trim()) {
       errs.usn = 'USN is required.';
     } else if (!usnRegex.test(formData.usn.trim())) {
-      errs.usn = 'Invalid USN. Must follow institutional format (e.g., 4MW24AD034).';
+      errs.usn = 'Invalid USN. Must follow SMVITM format (e.g., 4MW24AD055, 4MW23AI006, 4MW24EC054, 4MW24CS091).';
     }
 
     if (!formData.email.trim()) {
@@ -80,11 +104,35 @@ export const RegisterPage = () => {
 
     try {
       const newUser = await register(formData);
-      success(`Registration complete! Welcome, ${newUser.name}.`);
-      navigate('/student/dashboard');
+      if (newUser?.requiresEmailVerification) {
+        const msg =
+          newUser.verificationMessage ||
+          'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.';
+        setVerificationState({
+          email: newUser.email || formData.email.trim().toLowerCase(),
+          message: msg,
+        });
+        success(msg);
+      } else {
+        success(`Registration complete! Welcome, ${newUser.name}.`);
+        navigate('/student/dashboard');
+      }
     } catch (err) {
       setGeneralError(err.message || 'Registration failed.');
       toastError(err.message || 'Registration failed');
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!verificationState?.email) return;
+    setResendingEmail(true);
+    try {
+      const res = await authService.resendConfirmation(verificationState.email);
+      success(res?.message || 'Verification email resent! Please check your inbox and spam folder.');
+    } catch (err) {
+      toastError(err.message || 'Failed to resend verification email.');
+    } finally {
+      setResendingEmail(false);
     }
   };
 
@@ -109,6 +157,44 @@ export const RegisterPage = () => {
 
       <div className="sm:mx-auto sm:w-full sm:max-w-2xl">
         <div className="bg-white py-8 px-6 sm:px-10 shadow-card border border-slate-200/90 rounded-3xl">
+          {verificationState ? (
+            <div className="text-center py-6 space-y-5 animate-fadeIn">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center border border-emerald-200">
+                <CheckCircle2 className="w-9 h-9" />
+              </div>
+              <div>
+                <h3 className="text-xl font-black text-slate-900 font-display mb-2">
+                  Verify Your Institutional Email
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed max-w-md mx-auto">
+                  {verificationState.message}
+                </p>
+                <p className="mt-2 text-xs font-mono font-bold text-maroon-700">
+                  {verificationState.email}
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={resendingEmail}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition disabled:opacity-50"
+                >
+                  <Mail className="w-4 h-4 text-maroon-700" />
+                  <span>{resendingEmail ? 'Resending...' : 'Resend Verification Email'}</span>
+                </button>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-md transition"
+                >
+                  <span>Go to Login</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
+            </div>
+          ) : (
+          <>
           {generalError && (
             <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3 text-xs text-rose-800 animate-fadeIn">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -160,7 +246,7 @@ export const RegisterPage = () => {
                   type="text"
                   value={formData.usn}
                   onChange={(e) => setFormData({ ...formData, usn: e.target.value.toUpperCase() })}
-                  placeholder="e.g. 4MW24AD034"
+                  placeholder="e.g. 4MW24AD055"
                   className={`w-full px-3.5 py-2.5 text-xs bg-slate-50 border rounded-xl font-mono uppercase focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden transition ${
                     errors.usn ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
                   }`}
@@ -178,12 +264,19 @@ export const RegisterPage = () => {
                   Department <span className="text-redAccent">*</span>
                 </label>
                 <select
-                  value={formData.department}
-                  onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                  value={formData.dept_id}
+                  onChange={(e) => {
+                    const selected = departments.find(d => String(d.dept_id) === String(e.target.value));
+                    setFormData({
+                      ...formData,
+                      dept_id: selected ? selected.dept_id : Number(e.target.value),
+                      department: selected ? selected.dept_name : formData.department,
+                    });
+                  }}
                   className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-maroon-500 focus:outline-hidden transition"
                 >
-                  {INITIAL_DEPARTMENTS.map((dept) => (
-                    <option key={dept.dept_id} value={dept.dept_name}>
+                  {departments.map((dept) => (
+                    <option key={dept.dept_id} value={dept.dept_id}>
                       {dept.dept_name}
                     </option>
                   ))}
@@ -300,6 +393,8 @@ export const RegisterPage = () => {
               Sign In to your Account
             </Link>
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>

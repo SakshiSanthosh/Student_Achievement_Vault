@@ -27,7 +27,7 @@ export const StudentProfilePage = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
-  const handleUpdateProfile = (e) => {
+  const handleUpdateProfile = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
       toastError('Name cannot be empty.');
@@ -39,18 +39,18 @@ export const StudentProfilePage = () => {
     }
 
     try {
-      userService.updateUser(user.user_id, {
+      await userService.updateUser(user.user_id, {
         name: name.trim(),
-        photo_url: photoUrl,
+        photo_file_id: photoUrl,
       });
-      reloadUser();
+      await reloadUser();
       success('Profile details updated successfully!');
     } catch (err) {
       toastError(err.message || 'Profile update failed.');
     }
   };
 
-  const handleChangePassword = (e) => {
+  const handleChangePassword = async (e) => {
     e.preventDefault();
     setPasswordError('');
 
@@ -64,7 +64,7 @@ export const StudentProfilePage = () => {
     }
 
     try {
-      authService.changePassword(user.user_id, currentPassword, newPassword);
+      await authService.changePassword(user.user_id, currentPassword, newPassword);
       success('Password changed successfully!');
       setCurrentPassword('');
       setNewPassword('');

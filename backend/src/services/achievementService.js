@@ -1,6 +1,7 @@
 'use strict';
 
 const db = require('../integrations/supabase/db');
+const storageService = require('../integrations/supabase/storageService');
 const { ROLES } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
 const { resolveCategoryId, resolveCategoryName } = require('../constants/categories');
@@ -8,38 +9,210 @@ const { normalizeLevel } = require('../constants/levels');
 const { EDITABLE_FIELDS, validateUpdateAchievement } = require('../validators/achievementValidator');
 const logger = require('../utils/logger');
 
+function assertOwnedStorageRef(fileRef, user, existingRef = null) {
+  if (!fileRef || user?.role === ROLES.ADMIN) return;
+  const raw = String(fileRef).trim();
+  if (!raw) return;
+
+  if (existingRef && raw === String(existingRef).trim()) {
+    return;
+  }
+
+  if (raw.includes('..') || /[\r\n\0]/.test(raw)) {
+    throw Object.assign(new Error('Invalid file reference format.'), { statusCode: 400 });
+  }
+
+  const parsed = storageService.parseFileRef(raw);
+  if (parsed) {
+    if (parsed.bucket !== storageService.BUCKETS.CERTIFICATES) {
+      throw Object.assign(
+        new Error('Invalid storage bucket for achievement proof file.'),
+        { statusCode: 403 }
+      );
+    }
+    const ownerMatch = parsed.path.match(/^(?:students|event-photos)\/(\d+)\//);
+    if (!ownerMatch || Number(ownerMatch[1]) !== Number(user?.user_id)) {
+      throw Object.assign(
+        new Error('Forbidden: You cannot attach another student\'s private file reference.'),
+        { statusCode: 403 }
+      );
+    }
+    return;
+  }
+
+  // Reject raw non-sb storage bucket paths trying to smuggle internal references
+  if (/^(?:certificates|profile-photos|posters)\//i.test(raw)) {
+    throw Object.assign(
+      new Error('Forbidden: Unverified internal storage path reference is not permitted.'),
+      { statusCode: 403 }
+    );
+  }
+}
+
+async function resolveAccessibleFileUrl(fileRef) {
+  if (!fileRef) return null;
+  const str = String(fileRef);
+  if (str.startsWith('data:') || str.startsWith('/api/')) {
+    return str;
+  }
+  const parsed = storageService.parseFileRef(str);
+  if (parsed) {
+    const signed = await storageService.resolveAccessibleUrl(str, 3600);
+    if (signed) return signed;
+    return `/api/v1/files/stream/${encodeURIComponent(str)}`;
+  }
+  if (str.startsWith('http://') || str.startsWith('https://')) {
+    return str;
+  }
+  return `/api/v1/files/stream/${encodeURIComponent(str)}`;
+}
+
+function toFileUrl(fileRef) {
+  if (!fileRef) return null;
+  const str = String(fileRef);
+  if (str.startsWith('http://') || str.startsWith('https://') || str.startsWith('data:') || str.startsWith('/api/')) {
+    return str;
+  }
+  return `/api/v1/files/stream/${encodeURIComponent(str)}`;
+}
+
 const achievementService = {
   async getAchievements(filters = {}, user) {
     const queryFilters = { ...filters };
 
-    // Role-based visibility enforcement
+    // Role-based visibility enforcement (strip untrusted query overrides per role)
     if (user.role === ROLES.STUDENT) {
+      delete queryFilters.dept_id;
+      delete queryFilters.category_id;
       queryFilters.student_id = user.user_id;
     } else if (user.role === ROLES.COORDINATOR) {
-      if (filters.category_id) {
+      delete queryFilters.dept_id;
+      delete queryFilters.student_id;
+      if (db.getCoordinatorCategory) {
+        const assignment = await db.getCoordinatorCategory(user.user_id);
+        if (!assignment) {
+          return [];
+        }
+        queryFilters.category_id = assignment.category_id;
+      } else if (filters.category_id) {
         queryFilters.category_id = filters.category_id;
       }
+    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+      delete queryFilters.student_id;
+      if (!user.dept_id) {
+        throw Object.assign(
+          new Error(`Access denied: ${user.role} account has no assigned department.`),
+          { statusCode: 403 }
+        );
+      }
+      queryFilters.dept_id = user.dept_id;
     }
 
     const list = await db.getAchievements(queryFilters);
-    return this.enrichAchievements(list);
+    const enriched = this.enrichAchievements(list);
+    return await this._attachStudentAndTeamMetadata(enriched);
+  },
+
+  async _attachStudentAndTeamMetadata(list) {
+    if (!Array.isArray(list) || list.length === 0) return list;
+
+    let usersMap = new Map();
+    let deptsMap = new Map();
+
+    try {
+      if (db.getUsers) {
+        const users = await db.getUsers();
+        if (Array.isArray(users)) {
+          users.forEach(u => usersMap.set(u.user_id, u));
+        }
+      }
+      if (db.getDepartments) {
+        const depts = await db.getDepartments();
+        if (Array.isArray(depts)) {
+          depts.forEach(d => deptsMap.set(d.dept_id, d.dept_name));
+        }
+      }
+    } catch (e) {
+      logger.warn('Metadata lookup skipped in achievementService:', e.message);
+    }
+
+    const result = [];
+    for (const ach of list) {
+      const owner = usersMap.get(ach.student_id);
+      const deptName = owner?.dept_id ? (deptsMap.get(owner.dept_id) || '') : '';
+      let members = ach.members;
+
+      if (!Array.isArray(members) && ach.team_id && db.getTeamMembers) {
+        try {
+          const teamRows = await db.getTeamMembers(ach.team_id);
+          if (Array.isArray(teamRows) && teamRows.length > 0) {
+            members = teamRows.map(m => ({
+              user_id: m.student_id,
+              name: m.users?.name || usersMap.get(m.student_id)?.name || '',
+              usn: m.users?.usn_or_emp_id || usersMap.get(m.student_id)?.usn_or_emp_id || '',
+              email: m.users?.email || usersMap.get(m.student_id)?.email || '',
+              department: m.users?.dept_id ? (deptsMap.get(m.users.dept_id) || '') : '',
+              photo_url: toFileUrl(m.users?.photo_file_id || usersMap.get(m.student_id)?.photo_file_id),
+              is_lead: m.student_id === ach.student_id,
+            }));
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      const resolvedCertUrl = await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url;
+      const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
+      const resolvedOwnerPhoto = await resolveAccessibleFileUrl(owner?.photo_file_id);
+
+      if (Array.isArray(members)) {
+        for (const m of members) {
+          const rawPhoto = usersMap.get(m.user_id)?.photo_file_id;
+          if (rawPhoto && storageService.parseFileRef(rawPhoto)) {
+            m.photo_url = await resolveAccessibleFileUrl(rawPhoto);
+          }
+        }
+      }
+
+      result.push({
+        ...ach,
+        student_name: ach.student_name || owner?.name || '',
+        student_usn: ach.student_usn || owner?.usn_or_emp_id || '',
+        student_dept: ach.student_dept || deptName,
+        student_photo: ach.student_photo || resolvedOwnerPhoto,
+        certificate_url: resolvedCertUrl,
+        certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0 && !storageService.parseFileRef(ach.certificate_file_id || '')
+          ? ach.certificate_urls
+          : (resolvedCertUrl ? [resolvedCertUrl] : []),
+        event_photo_url: resolvedStageUrl,
+        additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0 && !storageService.parseFileRef(ach.stage_photo_file_id || '')
+          ? ach.additional_picture_urls
+          : (resolvedStageUrl ? [resolvedStageUrl] : []),
+        members,
+      });
+    }
+    return result;
   },
 
   enrichAchievements(list) {
     if (!Array.isArray(list)) return [];
-    return list.map(ach => ({
-      ...ach,
-      category: ach.category || resolveCategoryName(ach.category_id),
-      type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
-      certificate_url: ach.certificate_url || (ach.certificate_file_id ? `/api/v1/files/stream/${ach.certificate_file_id}` : null),
-      certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
-        ? ach.certificate_urls
-        : (ach.certificate_file_id ? [`/api/v1/files/stream/${ach.certificate_file_id}`] : []),
-      event_photo_url: ach.event_photo_url || (ach.stage_photo_file_id ? `/api/v1/files/stream/${ach.stage_photo_file_id}` : null),
-      additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
-        ? ach.additional_picture_urls
-        : (ach.stage_photo_file_id ? [`/api/v1/files/stream/${ach.stage_photo_file_id}`] : []),
-    }));
+    return list.map(ach => {
+      const certUrl = ach.certificate_url || toFileUrl(ach.certificate_file_id);
+      const stageUrl = ach.event_photo_url || toFileUrl(ach.stage_photo_file_id);
+      return {
+        ...ach,
+        category: ach.category || resolveCategoryName(ach.category_id),
+        type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+        certificate_url: certUrl,
+        certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
+          ? ach.certificate_urls
+          : (certUrl ? [certUrl] : []),
+        event_photo_url: stageUrl,
+        additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
+          ? ach.additional_picture_urls
+          : (stageUrl ? [stageUrl] : []),
+      };
+    });
   },
 
   async getAchievementById(achievementId, user) {
@@ -77,20 +250,54 @@ const achievementService = {
           );
         }
       }
+    } else if (user.role === ROLES.COORDINATOR && db.getCoordinatorCategory) {
+      const assignment = await db.getCoordinatorCategory(user.user_id);
+      if (!assignment || assignment.category_id !== ach.category_id) {
+        throw Object.assign(
+          new Error('Access denied: This achievement is outside your assigned category.'),
+          { statusCode: 403 }
+        );
+      }
+    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+      if (!user.dept_id) {
+        throw Object.assign(
+          new Error(`Access denied: ${user.role} account has no assigned department.`),
+          { statusCode: 403 }
+        );
+      }
+      if (db.getUserById) {
+        const owner = await db.getUserById(ach.student_id);
+        if (!owner || owner.dept_id !== user.dept_id) {
+          throw Object.assign(
+            new Error('Access denied: This achievement belongs to a different department.'),
+            { statusCode: 403 }
+          );
+        }
+      }
     }
+
+    const resolvedCertUrl = await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url;
+    const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
+    const resolvedMembers = teamMembers.length > 0
+      ? await Promise.all(teamMembers.map(async (m) => ({
+          user_id: m.student_id,
+          name: m.users?.name || '',
+          usn: m.users?.usn_or_emp_id || '',
+          email: m.users?.email || '',
+          photo_url: await resolveAccessibleFileUrl(m.users?.photo_file_id),
+          is_lead: m.student_id === ach.student_id,
+        })))
+      : undefined;
 
     return {
       ...ach,
       category: ach.category || resolveCategoryName(ach.category_id),
       type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
-      members: teamMembers.length > 0 ? teamMembers.map(m => ({
-        user_id: m.student_id,
-        name: m.users?.name || '',
-        usn: m.users?.usn_or_emp_id || '',
-        email: m.users?.email || '',
-        photo_url: m.users?.photo_file_id ? `/api/v1/files/stream/${m.users.photo_file_id}` : null,
-        is_lead: m.student_id === ach.student_id,
-      })) : undefined,
+      certificate_url: resolvedCertUrl,
+      certificate_urls: resolvedCertUrl ? [resolvedCertUrl] : [],
+      event_photo_url: resolvedStageUrl,
+      additional_picture_urls: resolvedStageUrl ? [resolvedStageUrl] : [],
+      members: resolvedMembers,
     };
   },
 
@@ -121,6 +328,11 @@ const achievementService = {
     if (!payload.achievement_date) {
       throw Object.assign(new Error('achievement_date is required.'), { statusCode: 400 });
     }
+
+    const certRef = payload.certificate_file_id || payload.certificate_url || null;
+    const stageRef = payload.stage_photo_file_id || payload.event_photo_url || null;
+    assertOwnedStorageRef(certRef, user);
+    assertOwnedStorageRef(stageRef, user);
 
     // Server-Side Duplicate Prevention
     const candidateParticipantIds = new Set();
@@ -228,6 +440,13 @@ const achievementService = {
       }
     }
 
+    if (updates.certificate_file_id !== undefined) {
+      assertOwnedStorageRef(updates.certificate_file_id, user, existing.certificate_file_id);
+    }
+    if (updates.stage_photo_file_id !== undefined) {
+      assertOwnedStorageRef(updates.stage_photo_file_id, user, existing.stage_photo_file_id);
+    }
+
     const safeUpdates = {};
     for (const field of EDITABLE_FIELDS) {
       if (updates[field] !== undefined) {
@@ -266,6 +485,31 @@ const achievementService = {
         new Error(`Can only resubmit achievements that are 'Rejected'. Current status: '${existing.status}'.`),
         { statusCode: 409 }
       );
+    }
+
+    if (resubmitData.certificate_file_id !== undefined) {
+      assertOwnedStorageRef(resubmitData.certificate_file_id, user, existing.certificate_file_id);
+    }
+    if (resubmitData.stage_photo_file_id !== undefined) {
+      assertOwnedStorageRef(resubmitData.stage_photo_file_id, user, existing.stage_photo_file_id);
+    }
+
+    // Check against active (non-rejected) duplicate submissions (handles NULL achievement_date too)
+    if (db.findPotentialDuplicateAchievements) {
+      const candidateTitle = (resubmitData.title || existing.title || '').trim();
+      const candidateDate = resubmitData.achievement_date !== undefined
+        ? resubmitData.achievement_date
+        : existing.achievement_date;
+      const existingActives = await db.findPotentialDuplicateAchievements(candidateTitle, candidateDate);
+      const conflict = (existingActives || []).find(
+        (row) => row.achievement_id !== existing.achievement_id && row.student_id === existing.student_id
+      );
+      if (conflict) {
+        throw Object.assign(
+          new Error(`Duplicate resubmission blocked: "${candidateTitle}" is already active under achievement ID ${conflict.achievement_id}.`),
+          { statusCode: 409 }
+        );
+      }
     }
 
     // Build new record by copying parent fields, then applying allowlisted edits

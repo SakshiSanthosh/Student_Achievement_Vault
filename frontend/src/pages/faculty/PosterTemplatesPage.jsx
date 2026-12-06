@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { templateService } from '../../services/templateService';
+import { userService } from '../../services/userService';
 import { useToast } from '../../context/ToastContext';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
-import { INITIAL_CATEGORIES } from '../../data/mockData';
 import {
   LayoutTemplate,
   Plus,
@@ -20,6 +20,7 @@ import {
 export const PosterTemplatesPage = () => {
   const { success, error: toastError } = useToast();
   const [templates, setTemplates] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
 
@@ -51,8 +52,17 @@ export const PosterTemplatesPage = () => {
     is_active: true,
   });
 
-  const loadData = () => {
-    setTemplates(templateService.getTemplates(true));
+  const loadData = async () => {
+    try {
+      const [tmpls, cats] = await Promise.all([
+        templateService.getTemplates(true),
+        userService.getCategories(),
+      ]);
+      setTemplates(Array.isArray(tmpls) ? tmpls : []);
+      setCategories(Array.isArray(cats) ? cats : []);
+    } catch (err) {
+      toastError(err.message || 'Unable to load templates.');
+    }
   };
 
   useEffect(() => {
@@ -109,13 +119,17 @@ export const PosterTemplatesPage = () => {
     setIsModalOpen(true);
   };
 
-  const handleToggleStatus = (templateId) => {
-    templateService.toggleTemplateStatus(templateId);
-    success('Template status toggled.');
-    loadData();
+  const handleToggleStatus = async (templateId) => {
+    try {
+      await templateService.toggleTemplateStatus(templateId);
+      success('Template status toggled.');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Action failed.');
+    }
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!formData.template_name.trim()) {
       toastError('Template Name is required.');
@@ -137,7 +151,7 @@ export const PosterTemplatesPage = () => {
       };
 
       if (editingTemplate) {
-        templateService.updateTemplate(editingTemplate.template_id, {
+        await templateService.updateTemplate(editingTemplate.template_id, {
           template_name: formData.template_name.trim(),
           category: formData.category,
           is_active: formData.is_active,
@@ -152,7 +166,7 @@ export const PosterTemplatesPage = () => {
         });
         success('Template updated successfully!');
       } else {
-        templateService.createTemplate({
+        await templateService.createTemplate({
           template_name: formData.template_name.trim(),
           category: formData.category,
           is_active: formData.is_active,
@@ -168,18 +182,22 @@ export const PosterTemplatesPage = () => {
         success('New poster template created successfully!');
       }
       setIsModalOpen(false);
-      loadData();
+      await loadData();
     } catch (err) {
       toastError(err.message || 'Operation failed.');
     }
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteConfirm.templateId) return;
-    templateService.deleteTemplate(deleteConfirm.templateId);
-    success(`Template "${deleteConfirm.templateName}" deleted.`);
-    setDeleteConfirm({ isOpen: false, templateId: null, templateName: '' });
-    loadData();
+    try {
+      await templateService.deleteTemplate(deleteConfirm.templateId);
+      success(`Template "${deleteConfirm.templateName}" deleted.`);
+      setDeleteConfirm({ isOpen: false, templateId: null, templateName: '' });
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Delete failed.');
+    }
   };
 
   return (
@@ -356,7 +374,7 @@ export const PosterTemplatesPage = () => {
                     onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                     className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
                   >
-                    {INITIAL_CATEGORIES.map(c => (
+                    {categories.map(c => (
                       <option key={c.category_id} value={c.category_name}>{c.category_name}</option>
                     ))}
                   </select>

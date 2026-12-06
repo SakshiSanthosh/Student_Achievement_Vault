@@ -88,15 +88,17 @@ const verificationService = {
     }
 
     // Select client: use authenticated user client with Bearer JWT when available
-    // so that PostgreSQL's auth.uid() is populated for current_app_user_id()
+    // so PostgreSQL auth.uid() identifies the caller directly.
+    // When using backend service-role client (auth.uid() is NULL), forward trusted reviewerUser.user_id.
     let authClient = null;
     if (userToken && typeof userToken === 'string' && !userToken.startsWith('mock_token_')) {
       authClient = getClientWithAuth(userToken);
     }
     const client = authClient || supabaseAdmin || supabase;
 
-    // In mock/development mode when Supabase client is not connected
-    if (!client) {
+    // In mock/development test mode with mock_token_*
+    const isMockToken = Boolean(userToken && typeof userToken === 'string' && userToken.startsWith('mock_token_'));
+    if (!client || isMockToken) {
       return await db.recordVerification({
         achievementId: Number(achievementId),
         verifiedBy: reviewerUser.user_id,
@@ -105,27 +107,39 @@ const verificationService = {
       });
     }
 
-    // Call the atomic SECURITY DEFINER RPC
-    const { data, error } = await client.rpc('decide_achievement_verification', {
+    const rpcParams = {
       p_achievement_id: Number(achievementId),
       p_decision:        decision,
       p_remarks:         remarks ? remarks.trim() : null,
-    });
+    };
+    if (!authClient && reviewerUser?.user_id) {
+      rpcParams.p_reviewer_user_id = Number(reviewerUser.user_id);
+    }
+
+    // Call the atomic SECURITY DEFINER RPC
+    const { data, error } = await client.rpc('decide_achievement_verification', rpcParams);
 
     if (error) {
-      // If RPC function is not yet deployed on Supabase or running with mock tokens, gracefully fallback to direct DB transaction
-      const isMissingRpc = error.code === 'PGRST202' || error.message?.includes('Could not find the function') || error.message?.includes('schema cache');
-      const isMockToken = userToken && typeof userToken === 'string' && userToken.startsWith('mock_token_');
+      const code = error.code;
+      const isMissingRpc =
+        code === 'PGRST202' ||
+        error.message?.includes('Could not find the function') ||
+        error.message?.includes('schema cache');
 
-      if (isMissingRpc || isMockToken) {
-        return await db.recordVerification({
-          achievementId: Number(achievementId),
-          verifiedBy: reviewerUser.user_id,
-          decision,
-          remarks: remarks ? remarks.trim() : null,
-        });
+      if (isMissingRpc) {
+        throw Object.assign(
+          new Error('Atomic verification RPC is unavailable. Please apply Migration 001 before processing verifications.'),
+          { statusCode: 503 }
+        );
       }
-      throw Object.assign(new Error(error.message || 'Verification RPC failed.'), { statusCode: 500 });
+
+      let statusCode = 500;
+      if (code === '22023') statusCode = 400;
+      else if (code === '28000' || code === '42501') statusCode = 403;
+      else if (code === 'P0002') statusCode = 404;
+      else if (code === '25006') statusCode = 409;
+
+      throw Object.assign(new Error(error.message || 'Verification RPC failed.'), { statusCode });
     }
 
     return data;
@@ -142,10 +156,21 @@ const verificationService = {
     }
 
     if (user.role === ROLES.STUDENT && achievement.student_id !== user.user_id) {
-      throw Object.assign(
-        new Error('Access denied: You can only view verification history for your own achievements.'),
-        { statusCode: 403 }
-      );
+      let isTeamMember = false;
+      if (achievement.team_id && db.getTeamMembers) {
+        try {
+          const members = await db.getTeamMembers(achievement.team_id);
+          isTeamMember = Array.isArray(members) && members.some(m => m.student_id === user.user_id);
+        } catch (e) {
+          isTeamMember = false;
+        }
+      }
+      if (!isTeamMember) {
+        throw Object.assign(
+          new Error('Access denied: You can only view verification history for your own achievements.'),
+          { statusCode: 403 }
+        );
+      }
     }
 
     return await db.getVerificationsByAchievementId(achievementId);

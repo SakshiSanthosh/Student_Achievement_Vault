@@ -1,15 +1,34 @@
 const db = require('../integrations/supabase/db');
+const storageService = require('../integrations/supabase/storageService');
 const { ROLES, normalizeRole } = require('../constants/roles');
+
+async function attachPhotoUrl(user) {
+  if (!user) return user;
+  let resolved = null;
+  if (user.photo_file_id && storageService?.resolveAccessibleUrl) {
+    try {
+      resolved = await storageService.resolveAccessibleUrl(user.photo_file_id, 3600);
+    } catch {
+      resolved = null;
+    }
+  }
+  return {
+    ...user,
+    photo_url: resolved || user.photo_url || null,
+  };
+}
 
 const userService = {
   async getUsers(filters = {}) {
-    return await db.getUsers(filters);
+    const list = await db.getUsers(filters);
+    if (!Array.isArray(list)) return [];
+    return await Promise.all(list.map(attachPhotoUrl));
   },
 
   async getUserById(userId) {
     const user = await db.getUserById(userId);
     if (!user) throw new Error(`User with ID ${userId} not found.`);
-    return user;
+    return await attachPhotoUrl(user);
   },
 
   async createUser(userData, actorUser) {
@@ -37,17 +56,43 @@ const userService = {
   async updateUser(userId, updates, actorUser) {
     // Permission check: Self-update or Admin
     if (actorUser.user_id !== Number(userId) && actorUser.role !== ROLES.ADMIN) {
-      throw new Error('Unauthorized: You can only update your own profile.');
+      throw Object.assign(
+        new Error('Unauthorized: You can only update your own profile.'),
+        { statusCode: 403 }
+      );
     }
 
-    // Role changes only permitted by Admin
-    if (updates.role && actorUser.role !== ROLES.ADMIN) {
-      delete updates.role;
-    } else if (updates.role) {
-      updates.role = normalizeRole(updates.role) || updates.role;
+    const sanitized = { ...updates };
+
+    // Self-updates by non-admins are strictly restricted to safe profile fields
+    if (actorUser.role !== ROLES.ADMIN) {
+      const allowedSelfFields = ['name', 'photo_file_id', 'year_of_study'];
+      for (const key of Object.keys(sanitized)) {
+        if (!allowedSelfFields.includes(key)) {
+          delete sanitized[key];
+        }
+      }
+      if (sanitized.photo_file_id && storageService?.parseFileRef) {
+        const parsedPhoto = storageService.parseFileRef(sanitized.photo_file_id);
+        if (parsedPhoto) {
+          const expectedPrefix = `students/profile_${actorUser.user_id}_`;
+          if (
+            parsedPhoto.bucket !== storageService.BUCKETS.PROFILE_PHOTOS ||
+            !parsedPhoto.path.startsWith(expectedPrefix)
+          ) {
+            throw Object.assign(
+              new Error('Forbidden: You may only attach your own uploaded profile photo.'),
+              { statusCode: 403 }
+            );
+          }
+        }
+      }
+    } else if (sanitized.role) {
+      sanitized.role = normalizeRole(sanitized.role) || sanitized.role;
     }
 
-    return await db.updateUser(userId, updates);
+    const updated = await db.updateUser(userId, sanitized);
+    return await attachPhotoUrl(updated);
   },
 
   async toggleUserStatus(userId, actorUser) {

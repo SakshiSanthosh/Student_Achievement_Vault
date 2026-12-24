@@ -1,37 +1,33 @@
 -- =============================================================================
--- Migration 002: Add Partial Unique Index for Duplicate Achievement Prevention
+-- Migration 002: Safe Non-Unique Duplicate Lookup Index
 -- Student Achievement Vault (SAV), SMVITM Bantakal
--- Target: Supabase PostgreSQL 15+ (public schema)
+-- Target: Supabase PostgreSQL (public schema)
+-- Dependency Order: Independent (must not modify existing achievements)
 -- =============================================================================
--- PRE-FLIGHT DIAGNOSTIC (Run manually before creating the unique index):
--- Live data contains legacy pending duplicates with achievement_date IS NULL
--- (including groups 7/16, 21/24/44, 22/26, 20/27). Inspect and manually triage
--- any active duplicate rows first before running CREATE UNIQUE INDEX:
+-- DESIGN & DATA PRESERVATION NOTE:
+-- Live public.achievements contains legacy Pending duplicate groups (IDs 7/16,
+-- 21/24/44, 22/26, 20/27) with achievement_date IS NULL that must be preserved
+-- intact without deleting, rejecting, merging, or altering existing rows.
 --
---   SELECT student_id, lower(trim(title)) AS normalized_title,
---          achievement_date,
---          array_agg(achievement_id ORDER BY achievement_id) AS duplicate_ids,
---          count(*) AS duplicate_count
---   FROM public.achievements
---   WHERE status <> 'Rejected' AND team_id IS NULL
---   GROUP BY 1, 2, 3
---   HAVING count(*) > 1;
+-- Creating a database-level UNIQUE INDEX directly on existing rows would fail
+-- on those legacy duplicates. Therefore, this migration creates a safe
+-- NON-UNIQUE partial index to accelerate duplicate-lookup queries, while all
+-- new duplicate submissions and resubmissions are strictly blocked at the
+-- application validation layer (achievementService & db.findPotentialDuplicateAchievements).
 -- =============================================================================
 
--- Drop older nullable index definition if present
+-- Clean up any previously proposed unique index definitions safely
 DROP INDEX IF EXISTS public.idx_achievements_unique_individual_submission;
+DROP INDEX IF EXISTS public.idx_achievements_duplicate_lookup;
 
--- Enforce uniqueness cleanly even when achievement_date IS NULL using native
--- PostgreSQL 15+ NULLS NOT DISTINCT (zero artificial sentinel-date collision).
--- Rejected achievements remain excluded so students can resubmit.
-CREATE UNIQUE INDEX idx_achievements_unique_individual_submission
+-- Safe non-unique partial index for fast normalized duplicate lookups
+CREATE INDEX idx_achievements_duplicate_lookup
 ON public.achievements (
     lower(trim(title)),
     achievement_date,
     student_id
 )
-NULLS NOT DISTINCT
-WHERE status <> 'Rejected' AND team_id IS NULL;
+WHERE status <> 'Rejected';
 
-COMMENT ON INDEX public.idx_achievements_unique_individual_submission IS
-'Prevents duplicate individual achievement submissions by the same student using NULLS NOT DISTINCT (handles NULL dates without sentinel collisions).';
+COMMENT ON INDEX public.idx_achievements_duplicate_lookup IS
+'Non-unique partial index supporting fast duplicate-lookup queries without modifying legacy records; new duplicate prevention is enforced by application-level validation.';

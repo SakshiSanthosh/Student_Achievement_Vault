@@ -54,9 +54,41 @@ function resolveCategoryName(id) {
   return CATEGORIES[numeric] || 'Other';
 }
 
+/**
+ * Resolves all assigned category IDs (array of numbers) for a coordinator user.
+ * Supports multi-category assignments while staying compatible with single-assignment mocks.
+ */
+async function resolveCoordinatorCategoryIds(db, coordinatorId) {
+  if (!db || !coordinatorId) return [];
+  const ids = new Set();
+
+  if (typeof db.getCoordinatorCategoriesForUser === 'function') {
+    const rows = await db.getCoordinatorCategoriesForUser(coordinatorId);
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (r?.category_id) ids.add(Number(r.category_id));
+      }
+    }
+  }
+
+  if (ids.size === 0 && typeof db.getCoordinatorCategory === 'function') {
+    const singleOrList = await db.getCoordinatorCategory(coordinatorId);
+    if (Array.isArray(singleOrList)) {
+      for (const r of singleOrList) {
+        if (r?.category_id) ids.add(Number(r.category_id));
+      }
+    } else if (singleOrList?.category_id) {
+      ids.add(Number(singleOrList.category_id));
+    }
+  }
+
+  return Array.from(ids);
+}
+
 module.exports = {
   CATEGORIES,
   CATEGORY_NAMES,
   resolveCategoryId,
   resolveCategoryName,
+  resolveCoordinatorCategoryIds,
 };

@@ -19,12 +19,22 @@ const authController = {
 
   async register(req, res, next) {
     try {
-      const validationErrors = validateRegister(req.body);
+      const sanitizedBody = {
+        name: req.body.name,
+        email: req.body.email,
+        password: req.body.password,
+        usn: req.body.usn,
+        dept_id: req.body.dept_id,
+        year_of_study: req.body.year_of_study,
+        photo_url: req.body.photo_url,
+        photo_file_id: req.body.photo_file_id,
+      };
+      const validationErrors = validateRegister(sanitizedBody);
       if (validationErrors.length > 0) {
         return errorResponse(res, validationErrors.join(' '), 400);
       }
 
-      const result = await authService.register(req.body);
+      const result = await authService.register(sanitizedBody);
       let message;
       if (result.requiresEmailVerification) {
         message = 'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.';

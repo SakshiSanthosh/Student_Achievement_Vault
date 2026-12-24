@@ -95,7 +95,12 @@ describe('Frontend-Aligned Authentication & User Account Management', () => {
       });
 
       const result = await authService.requestPasswordReset('registered@sode-edu.in');
-      expect(supabaseAdmin.auth.resetPasswordForEmail).toHaveBeenCalledWith('registered@sode-edu.in');
+      expect(supabaseAdmin.auth.resetPasswordForEmail).toHaveBeenCalledWith(
+        'registered@sode-edu.in',
+        expect.objectContaining({
+          redirectTo: expect.stringContaining('/auth/callback'),
+        })
+      );
       expect(result.success).toBe(true);
     });
 

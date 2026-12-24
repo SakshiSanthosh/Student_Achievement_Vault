@@ -1,5 +1,5 @@
 const { errorResponse } = require('../utils/response');
-const { normalizeRole } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 
 /**
  * Role-Based Access Control Middleware
@@ -14,11 +14,19 @@ function requireRole(allowedRoles) {
       return errorResponse(res, 'Authentication required before role verification.', 401);
     }
 
-    if (!req.user.is_active) {
+    if (!req.user.is_active && req.user.approval_status !== 'Pending') {
       return errorResponse(res, 'User account is deactivated.', 403);
     }
 
     const userRole = normalizeRole(req.user.role);
+
+    if (userRole === ROLES.FACULTY) {
+      return errorResponse(
+        res,
+        'Access denied: Faculty accounts do not have application access.',
+        403
+      );
+    }
 
     // Check if user's role is in the allowed list
     if (!normalizedAllowed.includes(userRole)) {
@@ -44,8 +52,11 @@ function requireActiveUser(req, res, next) {
   if (!req.user) {
     return errorResponse(res, 'Authentication required.', 401);
   }
-  if (!req.user.is_active) {
+  if (!req.user.is_active && req.user.approval_status !== 'Pending') {
     return errorResponse(res, 'Account is inactive. Operation blocked.', 403);
+  }
+  if (normalizeRole(req.user.role) === ROLES.FACULTY) {
+    return errorResponse(res, 'Access denied: Faculty accounts do not have application access.', 403);
   }
   next();
 }

@@ -8,7 +8,7 @@ const { requireRole } = require('../middleware/roleGuard');
 const { ROLES } = require('../constants/roles');
 
 const adminOnly    = [ROLES.ADMIN];
-const staffOrAdmin = [ROLES.ADMIN, ROLES.HOD, ROLES.COORDINATOR, ROLES.FACULTY];
+const staffOrAdmin = [ROLES.ADMIN, ROLES.HOD, ROLES.COORDINATOR];
 
 // GET  /api/v1/users          — Authenticated users (Students scoped to active Students for team lookup; staff/admin see all)
 router.get('/',        authenticate, ctrl.getUsers);

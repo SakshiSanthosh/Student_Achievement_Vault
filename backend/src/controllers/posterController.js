@@ -79,7 +79,7 @@ const posterController = {
       const filters = {};
       if (req.query.achievement_id) filters.achievement_id = Number(req.query.achievement_id);
       if (req.query.generated_by)   filters.generated_by   = Number(req.query.generated_by);
-      const data = await posterService.getPosters(filters);
+      const data = await posterService.getPosters(filters, req.user);
       successResponse(res, data);
     } catch (err) {
       next(err);
@@ -93,7 +93,7 @@ const posterController = {
     try {
       const posterId = Number(req.params.id);
       if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
-      const data = await posterService.getPosterById(posterId);
+      const data = await posterService.getPosterById(posterId, req.user);
       successResponse(res, data);
     } catch (err) {
       next(err);
@@ -149,13 +149,16 @@ const posterController = {
 
   /**
    * GET /api/v1/posters/public/:id
-   * Unauthenticated endpoint for viewing published shared posters
+   * Authenticated alias for viewing authorized published posters (public access is strictly disabled).
    */
   async getPublicPosterById(req, res, next) {
     try {
+      if (!req.user) {
+        return errorResponse(res, 'Authentication required to view achievement posters.', 401);
+      }
       const posterId = Number(req.params.id);
       if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
-      const data = await posterService.getPosterById(posterId);
+      const data = await posterService.getPosterById(posterId, req.user);
       if (!data.is_published) {
         return errorResponse(res, 'This poster is not currently published.', 403);
       }
@@ -185,6 +188,8 @@ const posterController = {
     try {
       const posterId = Number(req.params.id);
       if (!posterId || isNaN(posterId)) return errorResponse(res, 'Invalid poster ID.', 400);
+
+      await posterService.getPosterById(posterId, req.user);
 
       const emailService = require('../services/emailService');
       const result = await emailService.sendPosterEmail({

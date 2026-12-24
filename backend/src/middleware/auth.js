@@ -3,6 +3,7 @@ const db = require('../integrations/supabase/db');
 const { errorResponse } = require('../utils/response');
 const logger = require('../utils/logger');
 const env = require('../config/env');
+const { ROLES, normalizeRole } = require('../constants/roles');
 
 /**
  * Authentication Middleware:
@@ -26,7 +27,8 @@ async function authenticate(req, res, next) {
   if (env.NODE_ENV === 'test' && token.startsWith('mock_token_')) {
     const rolePart = token.replace('mock_token_', '').toLowerCase();
     let mockRole = 'Student';
-    if (rolePart === 'coordinator' || rolePart === 'faculty') mockRole = 'Coordinator';
+    if (rolePart === 'coordinator') mockRole = 'Coordinator';
+    else if (rolePart === 'faculty') mockRole = 'Faculty';
     else if (rolePart === 'admin') mockRole = 'Admin';
     else if (rolePart === 'hod') mockRole = 'Hod';
 
@@ -78,11 +80,23 @@ async function authenticate(req, res, next) {
       );
     }
 
-    if (!appUser.is_active) {
+    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
       return errorResponse(res, 'Your institutional account has been deactivated.', 403);
     }
 
-    req.user = appUser;
+    if (normalizeRole(appUser.role) === ROLES.FACULTY) {
+      return errorResponse(
+        res,
+        'Access denied: Faculty accounts do not have application access.',
+        403
+      );
+    }
+
+    const canonicalRole = normalizeRole(appUser.role) || appUser.role;
+    req.user = {
+      ...appUser,
+      role: canonicalRole,
+    };
     req.authToken = token;
     return next();
   } catch (err) {

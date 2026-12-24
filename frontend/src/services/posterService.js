@@ -20,7 +20,7 @@ export const posterService = {
   },
 
   getPublicPosterById: async (posterId) => {
-    return await apiClient.get(`/posters/public/${posterId}`);
+    return await apiClient.get(`/posters/${posterId}`);
   },
 
   getPosterByAchievementId: async (achievementId) => {

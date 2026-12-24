@@ -3,6 +3,7 @@ import { userService } from '../../services/userService';
 import { useToast } from '../../context/ToastContext';
 import { DataTable } from '../../components/tables/DataTable';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import {
   Users,
   UserPlus,
@@ -238,10 +239,10 @@ export const ManageUsersPage = () => {
       sortable: true,
       render: (row) => (
         <div className="flex items-center gap-3">
-          <img
+          <UserAvatar
             src={row.photo_url}
-            alt={row.name}
-            className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200 shrink-0"
+            name={row.name}
+            className="w-8 h-8 rounded-full ring-1 ring-slate-200"
           />
           <div>
             <span className="font-bold text-slate-900 block leading-tight">{row.name}</span>
@@ -263,12 +264,13 @@ export const ManageUsersPage = () => {
       render: (row) => {
         const roleStyles = {
           STUDENT: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-          FACULTY: 'bg-maroon-50 text-maroon-800 border-maroon-200',
+          COORDINATOR: 'bg-maroon-50 text-maroon-800 border-maroon-200',
+          FACULTY: 'bg-slate-100 text-slate-600 border-slate-200',
           HOD: 'bg-blue-50 text-blue-800 border-blue-200',
           ADMIN: 'bg-purple-50 text-purple-800 border-purple-200',
         }[row.role] || 'bg-slate-100 text-slate-800';
 
-        const roleDisplay = row.role === 'FACULTY' ? 'COORDINATOR' : row.role;
+        const roleDisplay = row.role === 'FACULTY' ? 'FACULTY (No Access)' : row.role;
 
         return (
           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${roleStyles}`}>
@@ -396,9 +398,10 @@ export const ManageUsersPage = () => {
         >
           <option value="All">All Roles</option>
           <option value="STUDENT">Student Only</option>
-          <option value="FACULTY">Coordinator Only</option>
+          <option value="COORDINATOR">Coordinator Only</option>
           <option value="HOD">HOD Only</option>
           <option value="ADMIN">Admin Only</option>
+          <option value="FACULTY">Faculty (No Access)</option>
         </select>
 
         <select
@@ -594,7 +597,7 @@ export const ManageUsersPage = () => {
                   className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden font-bold"
                 >
                   <option value="STUDENT">Student</option>
-                  <option value="FACULTY">Coordinator</option>
+                  <option value="COORDINATOR">Coordinator</option>
                   <option value="HOD">HOD</option>
                   <option value="ADMIN">Admin</option>
                 </select>
@@ -730,7 +733,11 @@ export const ManageUsersPage = () => {
               : 'Activate'
             : 'Reset Password'
         }
-        variant={confirmModal.actionType === 'TOGGLE_STATUS' && confirmModal.targetUser?.is_active ? 'danger' : 'maroon'}
+        variant={
+          confirmModal.actionType === 'TOGGLE_STATUS' && confirmModal.targetUser?.is_active
+            ? 'danger'
+            : 'maroon'
+        }
         onConfirm={handleConfirmAction}
         onCancel={() => setConfirmModal({ isOpen: false, actionType: null, targetUser: null })}
       />

@@ -40,6 +40,7 @@ export const FileUpload = ({
         name: file.name,
         size: (file.size / 1024 / 1024).toFixed(2) + ' MB',
         type: file.type,
+        file,
       });
     };
     reader.onerror = () => {

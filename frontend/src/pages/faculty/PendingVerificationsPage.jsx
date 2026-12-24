@@ -7,6 +7,7 @@ import { userService } from '../../services/userService';
 import { CertificateViewer } from '../../components/certificates/CertificateViewer';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { EmptyState } from '../../components/common/EmptyState';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import {
   CheckSquare,
   ShieldCheck,
@@ -183,11 +184,11 @@ export const PendingVerificationsPage = () => {
                         <div className="flex items-center gap-3">
                           <div className="flex -space-x-2 overflow-hidden shrink-0">
                             {(item.members || []).slice(0, 3).map((m, idx) => (
-                              <img
+                              <UserAvatar
                                 key={idx}
                                 src={m.photo_url || item.student_photo}
-                                alt={m.name}
-                                className="inline-block w-8 h-8 rounded-full ring-2 ring-white object-cover shadow-xs"
+                                name={m.name}
+                                className="inline-block w-8 h-8 rounded-full ring-2 ring-white shadow-xs"
                               />
                             ))}
                             {(item.members || []).length > 3 && (
@@ -212,10 +213,10 @@ export const PendingVerificationsPage = () => {
                         </div>
                       ) : (
                         <div className="flex items-center gap-3">
-                          <img
+                          <UserAvatar
                             src={item.student_photo}
-                            alt={item.student_name}
-                            className="w-9 h-9 rounded-full object-cover ring-2 ring-slate-200 group-hover:ring-maroon-400 transition shrink-0"
+                            name={item.student_name}
+                            className="w-9 h-9 rounded-full ring-2 ring-slate-200 group-hover:ring-maroon-400 transition"
                           />
                           <span className="font-bold text-slate-900 group-hover:text-maroon-700 transition">
                             {item.student_name}
@@ -278,10 +279,10 @@ export const PendingVerificationsPage = () => {
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <img
+                <UserAvatar
                   src={selectedRecord.student_photo}
-                  alt={selectedRecord.student_name}
-                  className="w-10 h-10 rounded-full object-cover ring-2 ring-maroon-700 shrink-0"
+                  name={selectedRecord.student_name}
+                  className="w-10 h-10 rounded-full ring-2 ring-maroon-700"
                 />
                 <div>
                   <div className="flex items-center gap-2">
@@ -336,10 +337,10 @@ export const PendingVerificationsPage = () => {
                           key={idx}
                           className="flex items-center gap-2 p-2 bg-white rounded-xl border border-purple-100 shadow-2xs"
                         >
-                          <img
+                          <UserAvatar
                             src={m.photo_url || selectedRecord.student_photo}
-                            alt={m.name}
-                            className="w-7 h-7 rounded-full object-cover ring-1 ring-purple-300 shrink-0"
+                            name={m.name}
+                            className="w-7 h-7 rounded-full ring-1 ring-purple-300"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1">
@@ -426,27 +427,27 @@ export const PendingVerificationsPage = () => {
                 </div>
 
                 {/* Decision Buttons */}
-                {!verificationSuccess && (
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerDecision('Rejected')}
-                      className="flex-1 py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition flex items-center justify-center gap-2"
-                    >
-                      <XCircle className="w-4 h-4 text-rose-600" />
-                      <span>Reject &amp; Return</span>
-                    </button>
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => handleTriggerDecision('Rejected')}
+                    className="flex-1 py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <XCircle className="w-4 h-4 text-rose-600" />
+                    <span>Reject &amp; Return</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerDecision('Verified')}
-                      className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>Verify &amp; Approve</span>
-                    </button>
-                  </div>
-                )}
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => handleTriggerDecision('Verified')}
+                    className="flex-1 py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Verify &amp; Approve</span>
+                  </button>
+                </div>
               </div>
 
               {/* Right Column: Event Photo & Live Certificate Viewer */}

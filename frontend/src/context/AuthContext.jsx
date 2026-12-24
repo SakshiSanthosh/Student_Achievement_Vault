@@ -7,6 +7,7 @@ const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => authService.getCurrentUser());
+  const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -15,22 +16,30 @@ export const AuthProvider = ({ children }) => {
     // 1. Initial session restoration from Supabase Auth
     authService.restoreSession()
       .then((restored) => {
-        if (isMounted && restored) {
-          setUser(restored);
+        if (isMounted) {
+          setUser(restored || null);
         }
       })
       .catch((err) => {
         console.warn('Failed to restore Supabase session:', err?.message || err);
+        if (isMounted) setUser(null);
+      })
+      .finally(() => {
+        if (isMounted) setInitializing(false);
       });
 
-    // 2. React to Supabase Auth state changes
+    // 2. React to Supabase Auth state changes (ignoring intermediate login transitions)
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!isMounted) return;
 
-      if (event === 'SIGNED_IN' && session) {
+      if (authService.isAuthTransitionInProgress()) {
+        return;
+      }
+
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session) {
         const restored = await authService.restoreSession();
-        if (isMounted && restored) {
-          setUser(restored);
+        if (isMounted) {
+          setUser(restored || null);
         }
       } else if (event === 'SIGNED_OUT') {
         if (isMounted) {
@@ -85,7 +94,8 @@ export const AuthProvider = ({ children }) => {
 
   const reloadUser = async () => {
     const refreshed = await authService.restoreSession();
-    setUser(refreshed || authService.getCurrentUser());
+    setUser(refreshed || null);
+    return refreshed || null;
   };
 
   return (
@@ -94,6 +104,7 @@ export const AuthProvider = ({ children }) => {
         user,
         role: user?.role || null,
         isAuthenticated: !!user,
+        initializing,
         loading,
         login,
         register,

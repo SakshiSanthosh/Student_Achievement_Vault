@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { UserAvatar } from '../common/UserAvatar';
 import {
   Menu,
   LogOut,
@@ -24,17 +25,16 @@ export const Navbar = ({ onToggleSidebar }) => {
 
   const navigateHome = () => {
     if (role === 'STUDENT') navigate('/student/dashboard');
-    else if (role === 'FACULTY' || role === 'COORDINATOR') navigate('/faculty/dashboard');
+    else if (role === 'COORDINATOR') navigate('/faculty/dashboard');
     else if (role === 'HOD') navigate('/hod/dashboard');
     else if (role === 'ADMIN') navigate('/admin/dashboard');
     else navigate('/');
   };
 
-  const roleDisplay = role === 'FACULTY' || role === 'COORDINATOR' ? 'COORDINATOR' : role;
+  const roleDisplay = role || 'USER';
 
   const roleBadgeStyles = {
     STUDENT: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-    FACULTY: 'bg-maroon-100 text-maroon-800 border-maroon-200',
     COORDINATOR: 'bg-maroon-100 text-maroon-800 border-maroon-200',
     HOD: 'bg-blue-100 text-blue-800 border-blue-200',
     ADMIN: 'bg-purple-100 text-purple-800 border-purple-200',
@@ -89,10 +89,10 @@ export const Navbar = ({ onToggleSidebar }) => {
               className="flex items-center gap-2.5 p-1 rounded-2xl hover:bg-slate-100 transition focus:outline-hidden"
             >
               <div className="w-9 h-9 rounded-full ring-2 ring-maroon-700/20 overflow-hidden bg-slate-100 shrink-0">
-                <img
-                  src={user?.photo_url || 'https://via.placeholder.com/100'}
-                  alt={user?.name || 'User Profile'}
-                  className="w-full h-full object-cover"
+                <UserAvatar
+                  src={user?.photo_url}
+                  name={user?.name || 'User Profile'}
+                  className="w-full h-full rounded-full"
                 />
               </div>
 

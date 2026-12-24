@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { achievementService } from '../../services/achievementService';
@@ -7,6 +7,7 @@ import { userService } from '../../services/userService';
 import { readCertificate } from '../../services/certificateReader';
 import { checkStudentNameMatch } from '../../utils/certificateParser';
 import { CertificateViewer } from '../../components/certificates/CertificateViewer';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import confetti from 'canvas-confetti';
 import {
   Upload,
@@ -35,7 +36,9 @@ import {
 export const AddAchievementPage = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { id: editId } = useParams();
+  const { id: routeEditId } = useParams();
+  const [searchParams] = useSearchParams();
+  const editId = routeEditId || searchParams.get('editId');
   const { success, error: toastError } = useToast();
 
   // Wizard Step: 1: Participation type | 2: Upload certificates | 3: Review details | 4: Submit | 5: Success
@@ -637,7 +640,14 @@ export const AddAchievementPage = () => {
       errs.title = 'Achievement Title is required.';
     }
     if (!formData.position.trim()) {
-      errs.position = 'Position/Rank is required (e.g. First, Winner, Participation).';
+      errs.position = 'Position/Award is required (e.g. First Place, Winner, Runner Up).';
+    } else {
+      const posText = formData.position.trim().toLowerCase();
+      const hasPrizeKeyword = /\b(1st|2nd|3rd|first|second|third|winner|runner|rank|prize|place|gold|silver|bronze|medal|award|champion|finalist|merit|distinction|honorable)\b/i.test(posText);
+      const isNonPrizeTerm = /\b(participation|participated|internship|intern|workshop|course|attended|attendance|completion)\b/i.test(posText);
+      if (isNonPrizeTerm && !hasPrizeKeyword) {
+        errs.position = 'Only prize or award achievements may be submitted (not participation, internships, workshops, or courses).';
+      }
     }
     if (!formData.achievement_date) {
       errs.achievement_date = 'Date of event/issuance is required.';
@@ -713,8 +723,13 @@ export const AddAchievementPage = () => {
       };
 
       if (isEditMode && editId) {
-        await achievementService.resubmitAchievement(editId, payload);
-        success('Achievement re-submitted successfully! Status is now Pending verification.');
+        if (originalItem?.status === 'Pending') {
+          await achievementService.updatePendingAchievement(editId, payload);
+          success('Pending achievement updated successfully!');
+        } else {
+          await achievementService.resubmitAchievement(editId, payload);
+          success('Achievement re-submitted successfully! Status is now Pending verification.');
+        }
       } else {
         await achievementService.addAchievement(payload, user);
         success('Achievement submitted successfully! Status is now Pending verification.');
@@ -889,7 +904,7 @@ export const AddAchievementPage = () => {
                 <p className="text-xs text-slate-500 mt-1">I took part on my own</p>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                For solo events, single certifications, internships, individual papers, or individual awards.
+                For solo competitions, hackathons, sports medals, cultural prizes, or individual awards.
               </p>
               {formData.type === 'Individual' && (
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-maroon-700">
@@ -1066,10 +1081,10 @@ export const AddAchievementPage = () => {
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <img
+                              <UserAvatar
                                 src={stu.photo_url}
-                                alt={stu.name}
-                                className="w-7 h-7 rounded-full object-cover border border-slate-200"
+                                name={stu.name}
+                                className="w-7 h-7 rounded-full border border-slate-200"
                               />
                               <div>
                                 <p className="font-bold text-slate-800">{stu.name}</p>
@@ -1109,10 +1124,10 @@ export const AddAchievementPage = () => {
                           : 'bg-white border-slate-200 text-slate-700'
                       }`}
                     >
-                      <img
+                      <UserAvatar
                         src={m.photo_url}
-                        alt={m.name}
-                        className="w-5 h-5 rounded-full object-cover"
+                        name={m.name}
+                        className="w-5 h-5 rounded-full"
                       />
                       <span>{m.name}</span>
                       <span className="text-[10px] text-slate-500 font-mono">({m.usn})</span>
@@ -1490,8 +1505,7 @@ export const AddAchievementPage = () => {
                     <option value="Sports">Sports</option>
                     <option value="Cultural">Cultural</option>
                     <option value="Academic">Academic</option>
-                    <option value="Certification">Certification</option>
-                    <option value="Internship">Internship</option>
+                    <option value="Other">Other</option>
                   </select>
                 </div>
 
@@ -1892,7 +1906,7 @@ export const AddAchievementPage = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {formData.members.map((m) => (
                   <div key={m.user_id} className="flex items-center gap-2 text-xs text-slate-700">
-                    <img src={m.photo_url} alt={m.name} className="w-5 h-5 rounded-full object-cover" />
+                    <UserAvatar src={m.photo_url} name={m.name} className="w-5 h-5 rounded-full" />
                     <span className="font-semibold truncate">{m.name}</span>
                   </div>
                 ))}

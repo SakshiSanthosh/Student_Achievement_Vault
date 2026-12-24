@@ -2,8 +2,9 @@
 
 const db = require('../integrations/supabase/db');
 const { supabase, supabaseAdmin, getClientWithAuth } = require('../integrations/supabase/client');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
+const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { validateVerificationDecision } = require('../validators/verificationValidator');
 
 const verificationService = {
@@ -11,7 +12,7 @@ const verificationService = {
    * Returns Pending achievements the calling user is authorized to verify.
    *
    * - Admin: sees all Pending achievements (optional category_id filter from query)
-   * - Coordinator: sees ONLY the Pending achievements in their assigned category
+   * - Coordinator: sees ONLY the Pending achievements in their assigned category(ies)
    */
   async getPendingVerifications(user, categoryId = null) {
     if (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN) {
@@ -24,15 +25,20 @@ const verificationService = {
     const filters = { status: STATUS.PENDING };
 
     if (user.role === ROLES.COORDINATOR) {
-      // Enforce: coordinator can only see their assigned category
-      const assignment = await db.getCoordinatorCategory(user.user_id);
-      if (!assignment) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (assignedCatIds.length === 0) {
         throw Object.assign(
           new Error('No category assigned to you. Contact an Administrator.'),
           { statusCode: 403 }
         );
       }
-      filters.category_id = assignment.category_id;
+      if (assignedCatIds.length === 1) {
+        filters.category_id = assignedCatIds[0];
+      } else if (categoryId && assignedCatIds.includes(Number(categoryId))) {
+        filters.category_id = Number(categoryId);
+      } else {
+        filters.category_ids = assignedCatIds;
+      }
     } else if (categoryId) {
       // Admin: optional filter
       filters.category_id = categoryId;
@@ -60,10 +66,10 @@ const verificationService = {
       throw Object.assign(new Error(errors.join(' ')), { statusCode: 400 });
     }
 
-    // Coordinator: enforce category authorization
+    // Coordinator: enforce multi-category assignment authorization
     if (reviewerUser.role === ROLES.COORDINATOR) {
-      const assignment = await db.getCoordinatorCategory(reviewerUser.user_id);
-      if (!assignment) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, reviewerUser.user_id);
+      if (assignedCatIds.length === 0) {
         throw Object.assign(
           new Error('No category assigned to you. Contact an Administrator.'),
           { statusCode: 403 }
@@ -73,7 +79,7 @@ const verificationService = {
       if (!achievement) {
         throw Object.assign(new Error(`Achievement ${achievementId} not found.`), { statusCode: 404 });
       }
-      if (achievement.category_id !== assignment.category_id) {
+      if (!assignedCatIds.includes(Number(achievement.category_id))) {
         throw Object.assign(
           new Error('Unauthorized: This achievement belongs to a category not assigned to you.'),
           { statusCode: 403 }
@@ -147,7 +153,9 @@ const verificationService = {
 
   /**
    * Returns all verification records for an achievement.
-   * Students can only see history for their own achievements.
+   * Students can see only their own / team achievements;
+   * Coordinators only their assigned categories;
+   * HOD only within their assigned department; Faculty denied.
    */
   async getVerificationHistory(achievementId, user) {
     const achievement = await db.getAchievementById(achievementId);
@@ -155,7 +163,9 @@ const verificationService = {
       throw Object.assign(new Error('Achievement not found.'), { statusCode: 404 });
     }
 
-    if (user.role === ROLES.STUDENT && achievement.student_id !== user.user_id) {
+    const userRole = normalizeRole(user?.role);
+
+    if (userRole === ROLES.STUDENT && achievement.student_id !== user.user_id) {
       let isTeamMember = false;
       if (achievement.team_id && db.getTeamMembers) {
         try {
@@ -171,6 +181,43 @@ const verificationService = {
           { statusCode: 403 }
         );
       }
+    } else if (userRole === ROLES.COORDINATOR) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      const achCatId = resolveCategoryId(achievement.category_id ?? achievement.category);
+      if (assignedCatIds.length === 0 || !assignedCatIds.includes(achCatId)) {
+        throw Object.assign(
+          new Error('Access denied: This achievement falls outside your assigned coordinator category.'),
+          { statusCode: 403 }
+        );
+      }
+    } else if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    } else if (userRole === ROLES.HOD) {
+      if (!user.dept_id) {
+        throw Object.assign(
+          new Error(`Access denied: ${user.role} account has no assigned department.`),
+          { statusCode: 403 }
+        );
+      }
+      let ownerDeptId = achievement.dept_id ?? achievement.student_dept_id ?? achievement.users?.dept_id;
+      if (ownerDeptId == null && achievement.student_id && db.getUserById) {
+        const owner = await db.getUserById(achievement.student_id);
+        ownerDeptId = owner?.dept_id;
+      }
+      if (ownerDeptId == null || Number(ownerDeptId) !== Number(user.dept_id)) {
+        throw Object.assign(
+          new Error('Access denied: You can only view verification history within your department.'),
+          { statusCode: 403 }
+        );
+      }
+    } else if (userRole !== ROLES.ADMIN) {
+      throw Object.assign(
+        new Error('Access denied: Unrecognized or unauthorized role.'),
+        { statusCode: 403 }
+      );
     }
 
     return await db.getVerificationsByAchievementId(achievementId);

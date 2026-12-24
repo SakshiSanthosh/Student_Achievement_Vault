@@ -16,8 +16,9 @@ const coordinatorController = {
       if (req.user.role === ROLES.ADMIN) {
         data = await coordinatorService.getAllAssignments();
       } else {
-        const assignment = await coordinatorService.getMyAssignedCategory(req.user.user_id);
-        data = assignment ? [assignment] : [];
+        data = coordinatorService.getMyAssignedCategories
+          ? await coordinatorService.getMyAssignedCategories(req.user.user_id)
+          : [];
       }
       successResponse(res, data);
     } catch (err) {

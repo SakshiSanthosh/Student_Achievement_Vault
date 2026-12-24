@@ -20,6 +20,7 @@ export const CertificateViewer = ({
   studentName = 'Student',
   title = 'Achievement Certificate',
   allowDownload = true,
+  emptyMessage = 'No certificate document attached.',
   className = '',
 }) => {
   // Normalize certificate list (support both single certificateUrl and array certificateUrls)
@@ -129,9 +130,9 @@ export const CertificateViewer = ({
 
   if (allCerts.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center p-8 bg-slate-50 border border-slate-200 rounded-2xl text-slate-400">
+      <div className="flex flex-col items-center justify-center p-8 bg-slate-50 border border-slate-200 rounded-2xl text-slate-500 text-center">
         <FileText className="w-12 h-12 stroke-1 mb-2 text-slate-300" />
-        <p className="text-sm font-medium">No certificate document attached.</p>
+        <p className="text-sm font-medium">{emptyMessage}</p>
       </div>
     );
   }

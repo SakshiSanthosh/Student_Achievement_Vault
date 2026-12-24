@@ -6,6 +6,7 @@ import { StatusChip } from '../../components/common/StatusChip';
 import { CertificateViewer } from '../../components/certificates/CertificateViewer';
 import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
 import { useToast } from '../../context/ToastContext';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import {
   Search,
   Filter,
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export const AllRecordsPage = () => {
-  const { success } = useToast();
+  const { success, error: toastError } = useToast();
   const [achievements, setAchievements] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -132,15 +133,31 @@ export const AllRecordsPage = () => {
   };
 
   const handleExportExcel = () => {
-    const deptDisplay = deptFilter === 'All' ? 'All Departments' : deptFilter;
-    exportToExcel(filteredData, 'SMVITM_All_Achievements', deptDisplay);
-    success(`Exported ${filteredData.length} records to Excel.`);
+    if (filteredData.length === 0) {
+      toastError('No records match your current filters to export.');
+      return;
+    }
+    try {
+      const deptDisplay = deptFilter === 'All' ? 'All Departments' : deptFilter;
+      exportToExcel(filteredData, 'SMVITM_All_Achievements', deptDisplay);
+      success(`Exported ${filteredData.length} records to Excel.`);
+    } catch (err) {
+      toastError(err?.message || 'Failed to export Excel report.');
+    }
   };
 
   const handleExportPdf = () => {
-    const deptDisplay = deptFilter === 'All' ? 'All Departments' : deptFilter;
-    exportToPdf(filteredData, 'SMVITM_All_Achievements', `SMVITM - Student Achievement Report (${deptDisplay})`, deptDisplay);
-    success(`Generated and downloaded PDF report.`);
+    if (filteredData.length === 0) {
+      toastError('No records match your current filters to export.');
+      return;
+    }
+    try {
+      const deptDisplay = deptFilter === 'All' ? 'All Departments' : deptFilter;
+      exportToPdf(filteredData, 'SMVITM_All_Achievements', `SMVITM - Student Achievement Report (${deptDisplay})`, deptDisplay);
+      success(`Generated and downloaded PDF report.`);
+    } catch (err) {
+      toastError(err?.message || 'Failed to generate PDF report.');
+    }
   };
 
   const columns = [
@@ -160,12 +177,11 @@ export const AllRecordsPage = () => {
               {/* Avatar Stack */}
               <div className="flex -space-x-2.5 overflow-hidden shrink-0">
                 {members.slice(0, 3).map((m, idx) => (
-                  <img
+                  <UserAvatar
                     key={idx}
                     src={m.photo_url || row.student_photo}
-                    alt={m.name}
-                    title={`${m.name} (${m.usn || ''})`}
-                    className="inline-block w-8 h-8 rounded-full ring-2 ring-white object-cover shadow-xs"
+                    name={m.name}
+                    className="inline-block w-8 h-8 rounded-full ring-2 ring-white shadow-xs"
                   />
                 ))}
                 {members.length > 3 && (
@@ -193,10 +209,10 @@ export const AllRecordsPage = () => {
 
         return (
           <div className="flex items-center gap-2.5">
-            <img
+            <UserAvatar
               src={row.student_photo}
-              alt={row.student_name}
-              className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200 shrink-0"
+              name={row.student_name}
+              className="w-8 h-8 rounded-full ring-1 ring-slate-200"
             />
             <div>
               <span className="font-bold text-slate-900 block leading-tight">{row.student_name}</span>

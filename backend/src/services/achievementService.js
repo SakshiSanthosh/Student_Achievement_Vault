@@ -2,9 +2,9 @@
 
 const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
-const { resolveCategoryId, resolveCategoryName } = require('../constants/categories');
+const { resolveCategoryId, resolveCategoryName, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { normalizeLevel } = require('../constants/levels');
 const { EDITABLE_FIELDS, validateUpdateAchievement } = require('../validators/achievementValidator');
 const logger = require('../utils/logger');
@@ -49,6 +49,14 @@ function assertOwnedStorageRef(fileRef, user, existingRef = null) {
   }
 }
 
+function canAccessAchievementCertificate(ach, user) {
+  if (!user || !user.role) return true;
+  const userRole = normalizeRole(user.role);
+  if (userRole === ROLES.FACULTY) return false;
+  if (userRole !== ROLES.STUDENT) return true;
+  return Number(ach?.student_id) === Number(user.user_id);
+}
+
 async function resolveAccessibleFileUrl(fileRef) {
   if (!fileRef) return null;
   const str = String(fileRef);
@@ -79,25 +87,35 @@ function toFileUrl(fileRef) {
 const achievementService = {
   async getAchievements(filters = {}, user) {
     const queryFilters = { ...filters };
+    const userRole = normalizeRole(user?.role);
 
     // Role-based visibility enforcement (strip untrusted query overrides per role)
-    if (user.role === ROLES.STUDENT) {
+    if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    } else if (userRole === ROLES.STUDENT) {
       delete queryFilters.dept_id;
       delete queryFilters.category_id;
       queryFilters.student_id = user.user_id;
-    } else if (user.role === ROLES.COORDINATOR) {
+    } else if (userRole === ROLES.COORDINATOR) {
       delete queryFilters.dept_id;
       delete queryFilters.student_id;
-      if (db.getCoordinatorCategory) {
-        const assignment = await db.getCoordinatorCategory(user.user_id);
-        if (!assignment) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (assignedCatIds.length === 0) {
+        if (db.getCoordinatorCategory || db.getCoordinatorCategoriesForUser) {
           return [];
         }
-        queryFilters.category_id = assignment.category_id;
-      } else if (filters.category_id) {
-        queryFilters.category_id = filters.category_id;
+      } else if (assignedCatIds.length === 1) {
+        queryFilters.category_id = assignedCatIds[0];
+      } else if (filters.category_id && assignedCatIds.includes(Number(filters.category_id))) {
+        queryFilters.category_id = Number(filters.category_id);
+      } else {
+        delete queryFilters.category_id;
+        queryFilters.category_ids = assignedCatIds;
       }
-    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+    } else if (userRole === ROLES.HOD) {
       delete queryFilters.student_id;
       if (!user.dept_id) {
         throw Object.assign(
@@ -105,15 +123,30 @@ const achievementService = {
           { statusCode: 403 }
         );
       }
-      queryFilters.dept_id = user.dept_id;
+      queryFilters.dept_id = Number(user.dept_id);
+    } else if (userRole !== ROLES.ADMIN) {
+      throw Object.assign(
+        new Error('Access denied: Unrecognized or unauthorized role.'),
+        { statusCode: 403 }
+      );
     }
 
     const list = await db.getAchievements(queryFilters);
-    const enriched = this.enrichAchievements(list);
-    return await this._attachStudentAndTeamMetadata(enriched);
+    const enriched = this.enrichAchievements(list, user);
+    const hydrated = await this._attachStudentAndTeamMetadata(enriched, user);
+
+    if (userRole === ROLES.HOD) {
+      const targetDeptId = Number(user.dept_id);
+      return hydrated.filter((ach) => {
+        const ownerDeptId = ach.student_dept_id ?? ach.dept_id;
+        return ownerDeptId == null || Number(ownerDeptId) === targetDeptId;
+      });
+    }
+
+    return hydrated;
   },
 
-  async _attachStudentAndTeamMetadata(list) {
+  async _attachStudentAndTeamMetadata(list, user = null) {
     if (!Array.isArray(list) || list.length === 0) return list;
 
     let usersMap = new Map();
@@ -161,7 +194,10 @@ const achievementService = {
         }
       }
 
-      const resolvedCertUrl = await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url;
+      const allowCert = canAccessAchievementCertificate(ach, user);
+      const resolvedCertUrl = allowCert
+        ? (await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url)
+        : null;
       const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
       const resolvedOwnerPhoto = await resolveAccessibleFileUrl(owner?.photo_file_id);
 
@@ -178,12 +214,16 @@ const achievementService = {
         ...ach,
         student_name: ach.student_name || owner?.name || '',
         student_usn: ach.student_usn || owner?.usn_or_emp_id || '',
+        student_dept_id: owner?.dept_id ?? ach.student_dept_id ?? ach.dept_id ?? null,
         student_dept: ach.student_dept || deptName,
         student_photo: ach.student_photo || resolvedOwnerPhoto,
+        certificate_file_id: allowCert ? ach.certificate_file_id : null,
         certificate_url: resolvedCertUrl,
-        certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0 && !storageService.parseFileRef(ach.certificate_file_id || '')
-          ? ach.certificate_urls
-          : (resolvedCertUrl ? [resolvedCertUrl] : []),
+        certificate_urls: allowCert
+          ? (Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0 && !storageService.parseFileRef(ach.certificate_file_id || '')
+            ? ach.certificate_urls
+            : (resolvedCertUrl ? [resolvedCertUrl] : []))
+          : [],
         event_photo_url: resolvedStageUrl,
         additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0 && !storageService.parseFileRef(ach.stage_photo_file_id || '')
           ? ach.additional_picture_urls
@@ -194,19 +234,23 @@ const achievementService = {
     return result;
   },
 
-  enrichAchievements(list) {
+  enrichAchievements(list, user = null) {
     if (!Array.isArray(list)) return [];
     return list.map(ach => {
-      const certUrl = ach.certificate_url || toFileUrl(ach.certificate_file_id);
+      const allowCert = canAccessAchievementCertificate(ach, user);
+      const certUrl = allowCert ? (ach.certificate_url || toFileUrl(ach.certificate_file_id)) : null;
       const stageUrl = ach.event_photo_url || toFileUrl(ach.stage_photo_file_id);
       return {
         ...ach,
         category: ach.category || resolveCategoryName(ach.category_id),
         type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+        certificate_file_id: allowCert ? ach.certificate_file_id : null,
         certificate_url: certUrl,
-        certificate_urls: Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
-          ? ach.certificate_urls
-          : (certUrl ? [certUrl] : []),
+        certificate_urls: allowCert
+          ? (Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
+            ? ach.certificate_urls
+            : (certUrl ? [certUrl] : []))
+          : [],
         event_photo_url: stageUrl,
         additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
           ? ach.additional_picture_urls
@@ -233,7 +277,14 @@ const achievementService = {
       }
     }
 
-    if (user.role === ROLES.STUDENT) {
+    const userRole = normalizeRole(user?.role);
+
+    if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    } else if (userRole === ROLES.STUDENT) {
       if (ach.student_id !== user.user_id) {
         if (ach.team_id) {
           const isMember = teamMembers.some(m => m.student_id === user.user_id);
@@ -250,15 +301,15 @@ const achievementService = {
           );
         }
       }
-    } else if (user.role === ROLES.COORDINATOR && db.getCoordinatorCategory) {
-      const assignment = await db.getCoordinatorCategory(user.user_id);
-      if (!assignment || assignment.category_id !== ach.category_id) {
+    } else if (userRole === ROLES.COORDINATOR) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (assignedCatIds.length === 0 || !assignedCatIds.includes(Number(ach.category_id))) {
         throw Object.assign(
           new Error('Access denied: This achievement is outside your assigned category.'),
           { statusCode: 403 }
         );
       }
-    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+    } else if (userRole === ROLES.HOD) {
       if (!user.dept_id) {
         throw Object.assign(
           new Error(`Access denied: ${user.role} account has no assigned department.`),
@@ -267,16 +318,24 @@ const achievementService = {
       }
       if (db.getUserById) {
         const owner = await db.getUserById(ach.student_id);
-        if (!owner || owner.dept_id !== user.dept_id) {
+        if (!owner || Number(owner.dept_id) !== Number(user.dept_id)) {
           throw Object.assign(
             new Error('Access denied: This achievement belongs to a different department.'),
             { statusCode: 403 }
           );
         }
       }
+    } else if (userRole !== ROLES.ADMIN) {
+      throw Object.assign(
+        new Error('Access denied: Unrecognized or unauthorized role.'),
+        { statusCode: 403 }
+      );
     }
 
-    const resolvedCertUrl = await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url;
+    const allowCert = canAccessAchievementCertificate(ach, user);
+    const resolvedCertUrl = allowCert
+      ? (await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url)
+      : null;
     const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
     const resolvedMembers = teamMembers.length > 0
       ? await Promise.all(teamMembers.map(async (m) => ({
@@ -293,8 +352,9 @@ const achievementService = {
       ...ach,
       category: ach.category || resolveCategoryName(ach.category_id),
       type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+      certificate_file_id: allowCert ? ach.certificate_file_id : null,
       certificate_url: resolvedCertUrl,
-      certificate_urls: resolvedCertUrl ? [resolvedCertUrl] : [],
+      certificate_urls: allowCert && resolvedCertUrl ? [resolvedCertUrl] : [],
       event_photo_url: resolvedStageUrl,
       additional_picture_urls: resolvedStageUrl ? [resolvedStageUrl] : [],
       members: resolvedMembers,
@@ -305,6 +365,13 @@ const achievementService = {
     if (user.role !== ROLES.STUDENT && user.role !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Only active students can submit achievement records.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (user.is_active === false && user.approval_status !== 'Pending') {
+      throw Object.assign(
+        new Error('Deactivated user accounts cannot submit achievements.'),
         { statusCode: 403 }
       );
     }

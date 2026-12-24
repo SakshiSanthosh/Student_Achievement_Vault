@@ -20,8 +20,9 @@ function resolveDashboardPath(role) {
   const normalized = (role || '').toUpperCase();
   if (normalized === 'ADMIN') return '/admin/dashboard';
   if (normalized === 'HOD') return '/hod/dashboard';
-  if (normalized === 'FACULTY' || normalized === 'COORDINATOR') return '/faculty/dashboard';
-  return '/student/dashboard';
+  if (normalized === 'COORDINATOR') return '/faculty/dashboard';
+  if (normalized === 'STUDENT') return '/student/dashboard';
+  return '/';
 }
 
 export const LandingPage = () => {

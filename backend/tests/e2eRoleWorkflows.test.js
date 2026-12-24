@@ -68,10 +68,10 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
   });
 
   // =========================================================================
-  // 1. PUBLIC ROLE WORKFLOWS
+  // 1. POSTER VISIBILITY & PUBLIC ACCESS LOCKDOWN
   // =========================================================================
-  describe('Public Role Workflows', () => {
-    test('public user can view a published poster without login', async () => {
+  describe('Public & Student Poster Isolation Workflows', () => {
+    test('unauthenticated / public caller is blocked from viewing posters with 401', async () => {
       db.getPosterById.mockResolvedValue({
         poster_id: 101,
         achievement_id: 42,
@@ -82,29 +82,82 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
       const { req, res, next } = createMockReqRes({ params: { id: '101' } });
       await posterController.getPublicPosterById(req, res, next);
 
+      expect(res.statusCode).toBe(401);
+    });
+
+    test('owning student can view published poster of their own Verified achievement', async () => {
+      db.getPosterById.mockResolvedValue({
+        poster_id: 101,
+        achievement_id: 42,
+        is_published: true,
+        edit_data: { studentName: 'Ananya Rao', title: 'National Hackathon' },
+      });
+      db.getAchievementById.mockResolvedValue({
+        achievement_id: 42,
+        student_id: 18,
+        status: STATUS.VERIFIED,
+      });
+
+      const { req, res, next } = createMockReqRes({
+        params: { id: '101' },
+        user: { user_id: 18, role: ROLES.STUDENT, is_active: true },
+      });
+      await posterController.getPublicPosterById(req, res, next);
+
       expect(res.statusCode).toBe(200);
       expect(res.bodyData.success).toBe(true);
       expect(res.bodyData.data.poster_id).toBe(101);
     });
 
-    test('public user is blocked from viewing unpublished posters with 403', async () => {
+    test('other student is blocked from viewing another student published poster with 403', async () => {
       db.getPosterById.mockResolvedValue({
-        poster_id: 102,
-        is_published: false,
+        poster_id: 101,
+        achievement_id: 42,
+        is_published: true,
+      });
+      db.getAchievementById.mockResolvedValue({
+        achievement_id: 42,
+        student_id: 18,
+        status: STATUS.VERIFIED,
       });
 
-      const { req, res, next } = createMockReqRes({ params: { id: '102' } });
+      const { req, res, next } = createMockReqRes({
+        params: { id: '101' },
+        user: { user_id: 99, role: ROLES.STUDENT, is_active: true },
+      });
       await posterController.getPublicPosterById(req, res, next);
 
       expect(res.statusCode).toBe(403);
-      const errMsg = res.bodyData.error || res.bodyData.message;
-      expect(errMsg).toContain('not currently published');
     });
 
-    test('public user gets 404 for non-existent poster', async () => {
+    test('authenticated user is blocked from viewing unpublished posters with 403', async () => {
+      db.getPosterById.mockResolvedValue({
+        poster_id: 102,
+        achievement_id: 42,
+        is_published: false,
+      });
+      db.getAchievementById.mockResolvedValue({
+        achievement_id: 42,
+        student_id: 18,
+        status: STATUS.VERIFIED,
+      });
+
+      const { req, res, next } = createMockReqRes({
+        params: { id: '102' },
+        user: { user_id: 18, role: ROLES.STUDENT, is_active: true },
+      });
+      await posterController.getPublicPosterById(req, res, next);
+
+      expect(res.statusCode).toBe(403);
+    });
+
+    test('authenticated admin gets 404 for non-existent poster', async () => {
       db.getPosterById.mockResolvedValue(null);
 
-      const { req, res, next } = createMockReqRes({ params: { id: '999' } });
+      const { req, res, next } = createMockReqRes({
+        params: { id: '999' },
+        user: { user_id: 1, role: ROLES.ADMIN, is_active: true },
+      });
       await posterController.getPublicPosterById(req, res, next);
 
       expect(res.statusCode).toBe(404);
@@ -290,8 +343,13 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
     });
 
     test('savePoster blocks generating poster for unverified achievement', async () => {
+      db.getCoordinatorCategory.mockResolvedValue({
+        coordinator_id: 5,
+        category_id: 1,
+      });
       db.getAchievementById.mockResolvedValue({
         achievement_id: 303,
+        category_id: 1,
         status: STATUS.PENDING,
       });
 
@@ -341,7 +399,7 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
       });
 
       await userController.createUser(req, res, next);
-      expect(res.statusCode).toBe(500);
+      expect(res.statusCode).toBe(403);
       const errMsg = res.bodyData.error || res.bodyData.message;
       expect(errMsg).toContain('Unauthorized');
     });

@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { UserAvatar } from '../common/UserAvatar';
 import {
   LayoutDashboard,
   PlusCircle,
+  FileCheck2,
   Award,
   UserCheck,
   CheckSquare,
@@ -27,10 +29,11 @@ export const Sidebar = ({ isOpen, onClose }) => {
       return [
         { label: 'Dashboard', path: '/student/dashboard', icon: LayoutDashboard },
         { label: 'Add Achievement', path: '/student/add-achievement', icon: PlusCircle },
+        { label: 'Add Participation', path: '/student/add-participation', icon: FileCheck2 },
         { label: 'My Achievements', path: '/student/my-achievements', icon: Award },
         { label: 'My Profile', path: '/student/profile', icon: UserCheck },
       ];
-    } else if (role === 'FACULTY' || role === 'COORDINATOR') {
+    } else if (role === 'COORDINATOR') {
       return [
         { label: 'Dashboard', path: '/faculty/dashboard', icon: LayoutDashboard },
         { label: 'Pending Verifications', path: '/faculty/pending-verifications', icon: CheckSquare },
@@ -89,7 +92,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
                 SMVITM VAULT
               </p>
               <p className="text-[10px] text-maroon-300 font-semibold uppercase">
-                {role === 'FACULTY' || role === 'COORDINATOR' ? 'COORDINATOR' : role} PORTAL
+                {role || 'PORTAL'} PORTAL
               </p>
             </div>
           </div>
@@ -104,10 +107,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
 
         {/* User Mini Profile in Sidebar */}
         <div className="p-4 mx-3 my-3 bg-slate-800/60 rounded-2xl border border-slate-800 flex items-center gap-3">
-          <img
+          <UserAvatar
             src={user?.photo_url}
-            alt={user?.name}
-            className="w-10 h-10 rounded-full object-cover ring-2 ring-maroon-500/40 shrink-0"
+            name={user?.name}
+            className="w-10 h-10 rounded-full ring-2 ring-maroon-500/40"
           />
           <div className="truncate flex-1">
             <p className="text-xs font-bold text-slate-100 truncate">{user?.name}</p>

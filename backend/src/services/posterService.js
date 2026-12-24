@@ -2,33 +2,135 @@
 
 const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
+const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const logger = require('../utils/logger');
 
 function assertCoordinatorOrAdmin(user, message) {
-  if (!user || (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN)) {
+  const userRole = normalizeRole(user?.role);
+  if (!user || (userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN)) {
     throw Object.assign(new Error(message), { statusCode: 403 });
   }
 }
 
-async function enrichPoster(poster) {
-  if (!poster) return null;
-
-  let achievementIds = [];
-  if (db.getPosterAchievements) {
+async function getPosterLinkedAchievementIds(poster) {
+  const ids = new Set();
+  if (poster?.achievement_id) ids.add(Number(poster.achievement_id));
+  if (Array.isArray(poster?.achievement_ids)) {
+    for (const id of poster.achievement_ids) {
+      if (id) ids.add(Number(id));
+    }
+  }
+  if (poster?.poster_id && db.getPosterAchievements) {
     try {
       const links = await db.getPosterAchievements(poster.poster_id);
       if (Array.isArray(links)) {
-        achievementIds = links.map((l) => l.achievement_id).filter(Boolean);
+        for (const l of links) {
+          if (l?.achievement_id) ids.add(Number(l.achievement_id));
+        }
       }
     } catch (e) {
       logger.warn(`Failed loading poster_achievements for poster ${poster.poster_id}:`, e.message);
     }
   }
-  if (poster.achievement_id && !achievementIds.includes(poster.achievement_id)) {
-    achievementIds = [poster.achievement_id, ...achievementIds];
+  return Array.from(ids).filter((n) => !Number.isNaN(n));
+}
+
+async function loadAchievementCached(achId, context = {}) {
+  if (!achId || !db.getAchievementById) return null;
+  if (context.achievementsById?.has(achId)) {
+    return context.achievementsById.get(achId);
   }
+  const ach = await db.getAchievementById(achId);
+  if (context.achievementsById) {
+    context.achievementsById.set(achId, ach || null);
+  }
+  return ach || null;
+}
+
+async function loadUserCached(userId, context = {}) {
+  if (!userId || !db.getUserById) return null;
+  if (context.usersById?.has(userId)) {
+    return context.usersById.get(userId);
+  }
+  const u = await db.getUserById(userId);
+  if (context.usersById) {
+    context.usersById.set(userId, u || null);
+  }
+  return u || null;
+}
+
+async function canUserAccessPoster(poster, user, context = {}) {
+  const userRole = normalizeRole(user?.role);
+  if (!poster || !user || !userRole) return false;
+  if (userRole === ROLES.ADMIN) return true;
+
+  const achIds = Array.isArray(context.linkedIds)
+    ? context.linkedIds
+    : await getPosterLinkedAchievementIds(poster);
+
+  const linkedAchs = (
+    await Promise.all(achIds.map((id) => loadAchievementCached(id, context)))
+  ).filter(Boolean);
+
+  if (userRole === ROLES.COORDINATOR) {
+    const allowedCatIds = context.coordinatorCatIds
+      || (await resolveCoordinatorCategoryIds(db, user.user_id));
+    if (allowedCatIds.length === 0) return false;
+    if (achIds.length === 0) {
+      return Number(poster.generated_by) === Number(user.user_id);
+    }
+    return linkedAchs.some((a) => allowedCatIds.includes(resolveCategoryId(a.category_id ?? a.category)));
+  }
+
+  if (userRole === ROLES.FACULTY) return false;
+
+  if (userRole === ROLES.HOD) {
+    if (!user.dept_id) return false;
+    if (poster.is_published !== true) return false;
+    for (const ach of linkedAchs) {
+      let ownerDeptId = ach.dept_id ?? ach.student_dept_id;
+      if (ownerDeptId == null && ach.student_id) {
+        const owner = await loadUserCached(ach.student_id, context);
+        ownerDeptId = owner?.dept_id;
+      }
+      if (ownerDeptId != null && Number(ownerDeptId) === Number(user.dept_id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (userRole === ROLES.STUDENT) {
+    if (poster.is_published !== true) return false;
+    return linkedAchs.some(
+      (a) => Number(a.student_id) === Number(user.user_id) && a.status === STATUS.VERIFIED
+    );
+  }
+
+  return false;
+}
+
+async function assertCanAccessPoster(poster, user, message, context = {}) {
+  if (!user || !user.role) {
+    throw Object.assign(new Error('Authentication required to access posters.'), { statusCode: 401 });
+  }
+  const allowed = await canUserAccessPoster(poster, user, context);
+  if (!allowed) {
+    throw Object.assign(
+      new Error(message || 'Access denied: You are not authorized to access this poster.'),
+      { statusCode: 403 }
+    );
+  }
+}
+
+async function enrichPoster(poster, preloadedAchievementIds = null) {
+  if (!poster) return null;
+
+  const achievementIds = Array.isArray(preloadedAchievementIds)
+    ? preloadedAchievementIds
+    : await getPosterLinkedAchievementIds(poster);
 
   let posterUrl = poster.poster_url || null;
   if (!posterUrl && poster.poster_file_id) {
@@ -100,12 +202,41 @@ const posterService = {
     return await db.deletePosterTemplate(templateId);
   },
 
-  async getPosters(filters = {}) {
-    const list = await db.getPosters(filters);
-    return await Promise.all((list || []).map((p) => enrichPoster(p)));
+  async getPosters(filters = {}, user) {
+    if (!user || !user.role) {
+      throw Object.assign(new Error('Authentication required to access posters.'), { statusCode: 401 });
+    }
+
+    const { achievement_id: requestedAchievementId, ...dbFilters } = filters || {};
+    const list = await db.getPosters(dbFilters);
+    const context = {
+      achievementsById: new Map(),
+      usersById: new Map(),
+    };
+    if (normalizeRole(user.role) === ROLES.COORDINATOR) {
+      context.coordinatorCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (context.coordinatorCatIds.length === 0) return [];
+    }
+
+    const visible = [];
+    for (const p of list || []) {
+      const linkedIds = await getPosterLinkedAchievementIds(p);
+      if (requestedAchievementId && !linkedIds.includes(Number(requestedAchievementId))) {
+        continue;
+      }
+      const allowed = await canUserAccessPoster(p, user, { ...context, linkedIds });
+      if (allowed) {
+        visible.push(await enrichPoster(p, linkedIds));
+      }
+    }
+    return visible;
   },
 
-  async getPosterById(posterId) {
+  async getPosterById(posterId, user) {
+    if (!user || !user.role) {
+      throw Object.assign(new Error('Authentication required to access posters.'), { statusCode: 401 });
+    }
+
     const poster = await db.getPosterById(posterId);
     if (!poster) {
       throw Object.assign(
@@ -113,11 +244,37 @@ const posterService = {
         { statusCode: 404 }
       );
     }
-    return await enrichPoster(poster);
+
+    const linkedIds = await getPosterLinkedAchievementIds(poster);
+    await assertCanAccessPoster(poster, user, undefined, { linkedIds });
+    return await enrichPoster(poster, linkedIds);
   },
 
   async savePoster(posterData, user) {
     assertCoordinatorOrAdmin(user, 'Unauthorized: Only Coordinators and Administrators can create or edit posters.');
+
+    let coordinatorCatIds = null;
+    if (normalizeRole(user.role) === ROLES.COORDINATOR) {
+      coordinatorCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (coordinatorCatIds.length === 0) {
+        throw Object.assign(
+          new Error('Unauthorized: Coordinator has no assigned category.'),
+          { statusCode: 403 }
+        );
+      }
+      if (posterData.poster_id) {
+        const existingPoster = await db.getPosterById(posterData.poster_id);
+        if (!existingPoster) {
+          throw Object.assign(new Error(`Poster with ID ${posterData.poster_id} not found.`), { statusCode: 404 });
+        }
+        await assertCanAccessPoster(
+          existingPoster,
+          user,
+          'Unauthorized: Poster is outside your assigned category.',
+          { coordinatorCatIds }
+        );
+      }
+    }
 
     const rawIds = Array.isArray(posterData.achievement_ids) ? posterData.achievement_ids : [];
     const normalizedIds = [];
@@ -130,7 +287,7 @@ const posterService = {
       }
     }
 
-    // Verify all linked achievements exist and are VERIFIED
+    // Verify all linked achievements exist, belong to coordinator category (if Coordinator), and are VERIFIED
     for (const achId of normalizedIds) {
       const ach = await db.getAchievementById(achId);
       if (!ach) {
@@ -138,6 +295,15 @@ const posterService = {
           new Error(`Linked achievement with ID ${achId} does not exist.`),
           { statusCode: 404 }
         );
+      }
+      if (normalizeRole(user.role) === ROLES.COORDINATOR) {
+        const catId = resolveCategoryId(ach.category_id ?? ach.category);
+        if (!coordinatorCatIds.includes(catId)) {
+          throw Object.assign(
+            new Error('Unauthorized: Coordinators can only generate posters for achievements in their assigned category.'),
+            { statusCode: 403 }
+          );
+        }
       }
       if (ach.status !== STATUS.VERIFIED) {
         throw Object.assign(
@@ -185,6 +351,8 @@ const posterService = {
     };
   },
 
+  canUserAccessPoster,
+
   /**
    * Publish or unpublish a poster.
    * Only Coordinator or Admin can publish.
@@ -204,6 +372,8 @@ const posterService = {
         { statusCode: 404 }
       );
     }
+
+    await assertCanAccessPoster(poster, user, 'Unauthorized: Poster is outside your assigned category.');
 
     // Can only publish if poster has a file
     if (isPublished && !poster.poster_file_id) {
@@ -235,6 +405,8 @@ const posterService = {
         { statusCode: 404 }
       );
     }
+
+    await assertCanAccessPoster(poster, user, 'Unauthorized: Poster is outside your assigned category.');
 
     return await db.deletePoster(posterId);
   },

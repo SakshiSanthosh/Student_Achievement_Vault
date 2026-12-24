@@ -1,8 +1,17 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services/authService';
 import { useToast } from '../../context/ToastContext';
+import {
+  classifyAuthError,
+  getRemainingCooldownSeconds,
+  isValidInstitutionalEmail,
+  mapResendErrorMessage,
+  parseAuthUrlFeedback,
+  RESEND_COOLDOWN_SECONDS,
+  RESEND_VERIFICATION_SUCCESS_MESSAGE,
+} from '../../utils/authSessionHelpers';
 import {
   Award,
   Eye,
@@ -14,6 +23,7 @@ import {
   ShieldCheck,
   FileSpreadsheet,
   AlertCircle,
+  CheckCircle2,
   Mail,
 } from 'lucide-react';
 
@@ -32,7 +42,7 @@ const ROLE_CARDS = [
     title: 'Coordinator',
     description: 'Verify achievements and create posters',
     icon: Award,
-    authRole: 'FACULTY',
+    authRole: 'COORDINATOR',
     homePath: '/faculty/dashboard',
     hasRegistration: false,
   },
@@ -60,6 +70,7 @@ export const LoginPage = () => {
   const { login, logout, loading } = useAuth();
   const { success, error: toastError } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [selectedRoleId, setSelectedRoleId] = useState(null);
   const [email, setEmail] = useState('');
@@ -67,9 +78,43 @@ export const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [showResendPanel, setShowResendPanel] = useState(false);
   const [resending, setResending] = useState(false);
+  const [resendSuccess, setResendSuccess] = useState('');
+  const [resendError, setResendError] = useState('');
+  const [lastResentAt, setLastResentAt] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const activeRoleCard = ROLE_CARDS.find((r) => r.id === selectedRoleId) || null;
+
+  useEffect(() => {
+    authService.clearInvalidLocalAuthStateIfNeeded().catch(() => {});
+
+    const feedback = parseAuthUrlFeedback(location.search, window.location.hash);
+    if (feedback.hasError) {
+      setSelectedRoleId('STUDENT');
+      setNeedsConfirmation(true);
+      setShowResendPanel(true);
+      setFormError(feedback.message);
+      window.history.replaceState({}, document.title, location.pathname);
+    }
+  }, [location.search, location.pathname]);
+
+  useEffect(() => {
+    if (!lastResentAt) return undefined;
+    const update = () => {
+      const remaining = getRemainingCooldownSeconds(lastResentAt);
+      setCooldownSeconds(remaining);
+      return remaining;
+    };
+    if (update() <= 0) return undefined;
+    const timer = setInterval(() => {
+      if (update() <= 0) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lastResentAt]);
 
   const handleSelectRole = (roleId) => {
     setSelectedRoleId(roleId);
@@ -77,6 +122,9 @@ export const LoginPage = () => {
     setPassword('');
     setFormError('');
     setNeedsConfirmation(false);
+    setShowResendPanel(false);
+    setResendSuccess('');
+    setResendError('');
     setShowPassword(false);
   };
 
@@ -86,19 +134,40 @@ export const LoginPage = () => {
     setPassword('');
     setFormError('');
     setNeedsConfirmation(false);
+    setShowResendPanel(false);
+    setResendSuccess('');
+    setResendError('');
   };
 
   const handleResendConfirmation = async () => {
-    if (!email.trim()) {
-      toastError('Please enter your institutional email address first.');
+    if (resending || cooldownSeconds > 0) return;
+
+    setResendError('');
+    setResendSuccess('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!isValidInstitutionalEmail(normalizedEmail)) {
+      const msg = 'Please enter your valid registered institutional email address first.';
+      setResendError(msg);
+      toastError(msg);
       return;
     }
+
     setResending(true);
     try {
-      const res = await authService.resendConfirmation(email);
-      success(res?.message || 'A new verification link has been sent to your institutional email.');
+      const res = await authService.resendConfirmation(normalizedEmail);
+      const okMsg = res?.message || RESEND_VERIFICATION_SUCCESS_MESSAGE;
+      setResendSuccess(okMsg);
+      setLastResentAt(Date.now());
+      setCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+      success(okMsg);
     } catch (err) {
-      toastError(err.message || 'Unable to resend confirmation email.');
+      const mapped = mapResendErrorMessage(err);
+      setResendError(mapped);
+      if (err?.status === 409 || /already verified/i.test(mapped)) {
+        setNeedsConfirmation(false);
+      }
+      toastError(mapped);
     } finally {
       setResending(false);
     }
@@ -106,7 +175,11 @@ export const LoginPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
+
     setFormError('');
+    setResendError('');
+    setResendSuccess('');
     setNeedsConfirmation(false);
 
     if (!activeRoleCard) return;
@@ -119,16 +192,17 @@ export const LoginPage = () => {
     try {
       const loggedIn = await login(email, password);
 
-      // Enforce strict privilege boundary: credentials must belong to the selected role
+      // Enforce strict privilege boundary: credentials must belong to the selected active role
       const userRole = (loggedIn.role || '').toUpperCase();
       const targetRole = (activeRoleCard.authRole || '').toUpperCase();
 
-      const isRoleAllowed =
-        userRole === targetRole ||
-        (targetRole === 'FACULTY' && userRole === 'COORDINATOR') ||
-        (targetRole === 'COORDINATOR' && userRole === 'FACULTY');
+      if (userRole === 'FACULTY') {
+        await logout();
+        setFormError('Access denied: Faculty accounts do not have application access.');
+        return;
+      }
 
-      if (!isRoleAllowed) {
+      if (userRole !== targetRole) {
         await logout();
         const article = ['Admin', 'HOD'].includes(activeRoleCard.title) ? 'an' : 'a';
         setFormError(`These credentials do not belong to ${article} ${activeRoleCard.title} account.`);
@@ -138,12 +212,16 @@ export const LoginPage = () => {
       success(`Welcome back, ${loggedIn.name}`);
       navigate(activeRoleCard.homePath);
     } catch (err) {
-      const isUnconfirmed =
-        err?.code === 'EMAIL_NOT_CONFIRMED' ||
-        /email not confirmed|not verified|confirm your email/i.test(err?.message || '');
-      setNeedsConfirmation(isUnconfirmed);
-      setFormError(err.message || 'Authentication failed. Please verify credentials.');
-      toastError(err.message || 'Login failed');
+      const classified = classifyAuthError(err);
+      if (classified.isSessionTokenError) {
+        await authService.clearInvalidLocalAuthStateIfNeeded().catch(() => {});
+      }
+      setNeedsConfirmation(classified.isUnconfirmed);
+      if (classified.isUnconfirmed) {
+        setShowResendPanel(true);
+      }
+      setFormError(classified.displayMessage);
+      toastError(classified.displayMessage);
     }
   };
 
@@ -269,7 +347,7 @@ export const LoginPage = () => {
               </div>
             </div>
 
-            {/* Error Message + Optional Resend Verification Action */}
+            {/* Error Message + Resend Verification Feedback */}
             {formError && (
               <div className={`mb-5 p-3.5 rounded-xl border text-xs animate-fadeIn ${
                 needsConfirmation ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -281,16 +359,42 @@ export const LoginPage = () => {
                   <div className="font-semibold leading-relaxed">{formError}</div>
                 </div>
                 {needsConfirmation && (
-                  <button
-                    type="button"
-                    onClick={handleResendConfirmation}
-                    disabled={resending}
-                    className="mt-3 w-full py-2 px-3 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>{resending ? 'Sending verification link...' : 'Resend Confirmation Email'}</span>
-                  </button>
+                  <div className="mt-3 space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleResendConfirmation}
+                      disabled={resending || cooldownSeconds > 0}
+                      className="w-full py-2 px-3 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {resending ? (
+                        <span className="w-3.5 h-3.5 border-2 border-amber-700/30 border-t-amber-800 rounded-full animate-spin" />
+                      ) : (
+                        <Mail className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {resending
+                          ? 'Sending verification email...'
+                          : cooldownSeconds > 0
+                            ? `Resend Verification Email (${cooldownSeconds}s)`
+                            : 'Resend Verification Email'}
+                      </span>
+                    </button>
+                  </div>
                 )}
+              </div>
+            )}
+
+            {resendSuccess && (
+              <div className="mb-5 p-3.5 rounded-xl border bg-emerald-50 border-emerald-200 text-emerald-900 text-xs flex items-start gap-2.5 animate-fadeIn">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="font-semibold leading-relaxed">{resendSuccess}</div>
+              </div>
+            )}
+
+            {resendError && (
+              <div className="mb-5 p-3.5 rounded-xl border bg-rose-50 border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-fadeIn">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="font-semibold leading-relaxed">{resendError}</div>
               </div>
             )}
 
@@ -354,13 +458,52 @@ export const LoginPage = () => {
               </button>
             </form>
 
-            {/* Student Registration Link: ONLY for Student */}
+            {/* Student Registration & Direct Resend Verification Link: ONLY for Student */}
             {activeRoleCard.hasRegistration && (
-              <div className="mt-6 text-center text-xs text-slate-500">
-                <span>New student? </span>
-                <Link to="/register" className="font-bold text-maroon-700 hover:underline">
-                  Register here
-                </Link>
+              <div className="mt-6 space-y-3 text-center text-xs text-slate-500">
+                <div className="pt-4 border-t border-slate-100">
+                  {!showResendPanel ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowResendPanel(true)}
+                      className="text-[11px] font-semibold text-maroon-700 hover:underline inline-flex items-center gap-1"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Need a new verification link? Resend Verification Email</span>
+                    </button>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-left space-y-2">
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        Enter your registered institutional email above and click below to request a new verification link without registering again.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleResendConfirmation}
+                        disabled={resending || cooldownSeconds > 0}
+                        className="w-full py-2 px-3 bg-white hover:bg-maroon-50 border border-slate-300 text-slate-800 text-xs font-bold rounded-lg transition flex items-center justify-center gap-2 disabled:opacity-50"
+                      >
+                        {resending ? (
+                          <span className="w-3.5 h-3.5 border-2 border-maroon-700/30 border-t-maroon-700 rounded-full animate-spin" />
+                        ) : (
+                          <Mail className="w-3.5 h-3.5 text-maroon-700" />
+                        )}
+                        <span>
+                          {resending
+                            ? 'Sending verification email...'
+                            : cooldownSeconds > 0
+                              ? `Resend Verification Email (${cooldownSeconds}s)`
+                              : 'Resend Verification Email'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <span>New student? </span>
+                  <Link to="/register" className="font-bold text-maroon-700 hover:underline">
+                    Register here
+                  </Link>
+                </div>
               </div>
             )}
           </div>

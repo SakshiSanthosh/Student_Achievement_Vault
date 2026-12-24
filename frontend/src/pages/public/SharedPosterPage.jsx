@@ -5,11 +5,14 @@ import { getDefaultCaption } from '../../services/shareService';
 import { Award, ExternalLink } from 'lucide-react';
 
 /**
- * Public, read-only, no-login page that displays a single shared poster.
+ * Authenticated, read-only institutional poster viewer.
  * Route: /share/poster/:posterId
  *
- * Shows ONLY the poster image, auto-generated caption and college name.
- * No navigation into the app, no other data exposed.
+ * Accessible only to authorized institutional users:
+ * - Admin: any poster
+ * - Coordinator: assigned achievement categories
+ * - HOD / Faculty: published posters within their department
+ * - Student: only published posters linked to their own verified achievements
  */
 export const SharedPosterPage = () => {
   const { posterId } = useParams();
@@ -22,7 +25,7 @@ export const SharedPosterPage = () => {
     setLoading(true);
     setNotFound(false);
 
-    posterService.getPublicPosterById(posterId)
+    posterService.getPosterById(posterId)
       .then((found) => {
         if (!active) return;
         if (found) {
@@ -65,9 +68,9 @@ export const SharedPosterPage = () => {
           <div className="w-16 h-16 mx-auto mb-4 bg-slate-200 rounded-full flex items-center justify-center">
             <Award className="w-8 h-8 text-slate-400" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900 mb-2">Poster Not Found</h1>
+          <h1 className="text-xl font-bold text-slate-900 mb-2">Poster Unavailable or Access Restricted</h1>
           <p className="text-sm text-slate-500 leading-relaxed">
-            This poster link may be invalid or the poster has been removed. Please contact the coordinator who shared this link.
+            This poster does not exist, is not yet published, or you do not have permission to view it. Students can only view published posters for their own verified achievements.
           </p>
         </div>
       </div>

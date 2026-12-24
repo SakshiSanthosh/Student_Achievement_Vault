@@ -63,15 +63,15 @@ export const achievementService = {
 
   addAchievement: async (achievementData) => {
     let certificateFileId = achievementData.certificate_file_id || null;
-    if (!certificateFileId && Array.isArray(achievementData._certificateFiles) && achievementData._certificateFiles[0] instanceof File) {
+    if (Array.isArray(achievementData._certificateFiles) && achievementData._certificateFiles[0] instanceof File) {
       const uploadedCert = await achievementService.uploadCertificateFile(achievementData._certificateFiles[0]);
-      certificateFileId = uploadedCert?.fileId || null;
+      certificateFileId = uploadedCert?.fileId || uploadedCert?.file_id || certificateFileId;
     }
 
     let stagePhotoFileId = achievementData.stage_photo_file_id || null;
-    if (!stagePhotoFileId && Array.isArray(achievementData._eventPhotoFiles) && achievementData._eventPhotoFiles[0] instanceof File) {
+    if (Array.isArray(achievementData._eventPhotoFiles) && achievementData._eventPhotoFiles[0] instanceof File) {
       const uploadedPhoto = await achievementService.uploadEventPhotoFile(achievementData._eventPhotoFiles[0]);
-      stagePhotoFileId = uploadedPhoto?.fileId || null;
+      stagePhotoFileId = uploadedPhoto?.fileId || uploadedPhoto?.file_id || stagePhotoFileId;
     }
 
     const payload = {
@@ -96,22 +96,44 @@ export const achievementService = {
   },
 
   updatePendingAchievement: async (id, updates) => {
-    const updated = await apiClient.put(`/achievements/${id}`, updates);
+    let certificateFileId = updates.certificate_file_id;
+    if (Array.isArray(updates._certificateFiles) && updates._certificateFiles[0] instanceof File) {
+      const uploadedCert = await achievementService.uploadCertificateFile(updates._certificateFiles[0], id);
+      certificateFileId = uploadedCert?.fileId || uploadedCert?.file_id || certificateFileId;
+    }
+
+    let stagePhotoFileId = updates.stage_photo_file_id;
+    if (Array.isArray(updates._eventPhotoFiles) && updates._eventPhotoFiles[0] instanceof File) {
+      const uploadedPhoto = await achievementService.uploadEventPhotoFile(updates._eventPhotoFiles[0], id);
+      stagePhotoFileId = uploadedPhoto?.fileId || uploadedPhoto?.file_id || stagePhotoFileId;
+    }
+
+    const payload = {
+      title: updates.title,
+      level: updates.level,
+      position: updates.position,
+      achievement_date: updates.achievement_date,
+      description: updates.description !== undefined ? updates.description : '',
+      ...(certificateFileId ? { certificate_file_id: certificateFileId } : {}),
+      ...(stagePhotoFileId ? { stage_photo_file_id: stagePhotoFileId } : {}),
+    };
+
+    const updated = await apiClient.put(`/achievements/${id}`, payload);
     notifyUpdate();
     return updated;
   },
 
   resubmitAchievement: async (id, updatedData) => {
     let certificateFileId = updatedData.certificate_file_id || null;
-    if (!certificateFileId && Array.isArray(updatedData._certificateFiles) && updatedData._certificateFiles[0] instanceof File) {
+    if (Array.isArray(updatedData._certificateFiles) && updatedData._certificateFiles[0] instanceof File) {
       const uploadedCert = await achievementService.uploadCertificateFile(updatedData._certificateFiles[0]);
-      certificateFileId = uploadedCert?.fileId || null;
+      certificateFileId = uploadedCert?.fileId || uploadedCert?.file_id || certificateFileId;
     }
 
     let stagePhotoFileId = updatedData.stage_photo_file_id || null;
-    if (!stagePhotoFileId && Array.isArray(updatedData._eventPhotoFiles) && updatedData._eventPhotoFiles[0] instanceof File) {
+    if (Array.isArray(updatedData._eventPhotoFiles) && updatedData._eventPhotoFiles[0] instanceof File) {
       const uploadedPhoto = await achievementService.uploadEventPhotoFile(updatedData._eventPhotoFiles[0]);
-      stagePhotoFileId = uploadedPhoto?.fileId || null;
+      stagePhotoFileId = uploadedPhoto?.fileId || uploadedPhoto?.file_id || stagePhotoFileId;
     }
 
     const payload = {

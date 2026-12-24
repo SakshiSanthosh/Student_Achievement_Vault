@@ -114,7 +114,7 @@ export const GeneratePosterPage = () => {
   useEffect(() => {
     const achParam = searchParams.get('achievementId');
     if (achParam && verifiedAchievements.length > 0) {
-      const match = verifiedAchievements.find(a => a.achievement_id === achParam);
+      const match = verifiedAchievements.find(a => Number(a.achievement_id) === Number(achParam));
       if (match) {
         handleStartGenerate(match);
       }
@@ -140,8 +140,8 @@ export const GeneratePosterPage = () => {
 
   // Build canvas initial data
   const buildInitialDataFromSelection = (achId, tmplId, achList = verifiedAchievements, tmplList = templates) => {
-    const ach = achList.find(a => a.achievement_id === achId);
-    const tmpl = tmplList.find(t => t.template_id === tmplId);
+    const ach = achList.find(a => Number(a.achievement_id) === Number(achId));
+    const tmpl = tmplList.find(t => Number(t.template_id) === Number(tmplId));
     if (!ach || !tmpl) return null;
 
     const isTeam = ach.type === 'Team';
@@ -216,7 +216,7 @@ export const GeneratePosterPage = () => {
     // Generated = paired (poster + its verified achievement)
     const generated = [];
     savedPosters.forEach(poster => {
-      const ach = verifiedAchievements.find(a => a.achievement_id === poster.achievement_id);
+      const ach = verifiedAchievements.find(a => Number(a.achievement_id) === Number(poster.achievement_id));
       if (ach) {
         generated.push({ poster, achievement: ach });
       }
@@ -474,7 +474,19 @@ export const GeneratePosterPage = () => {
   };
 
   // Selected achievement for current editor session
-  const currentEditorAchievement = verifiedAchievements.find(a => a.achievement_id === selectedAchievementId);
+  const currentEditorAchievement = verifiedAchievements.find(a => Number(a.achievement_id) === Number(selectedAchievementId));
+
+  const handleTogglePublish = async (poster) => {
+    if (!poster?.poster_id) return;
+    try {
+      const nextState = !poster.is_published;
+      await posterService.publishPoster(poster.poster_id, nextState);
+      success(nextState ? 'Poster published for authorized student & department viewing.' : 'Poster unpublished (draft mode).');
+      await loadData();
+    } catch (err) {
+      toastError(err.message || 'Unable to update poster publish status.');
+    }
+  };
 
   // ═══════════════════════════════════════════════════════════════
   // RENDER: EDITOR MODE
@@ -539,13 +551,29 @@ export const GeneratePosterPage = () => {
               </select>
             </div>
 
+            {/* Publish Toggle (disabled until saved) */}
+            {activeSavedPoster && (
+              <button
+                type="button"
+                onClick={() => handleTogglePublish(activeSavedPoster)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition ${
+                  activeSavedPoster.is_published
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <CheckCircle className="w-3.5 h-3.5" />
+                <span>{activeSavedPoster.is_published ? 'Published' : 'Draft — Click to Publish'}</span>
+              </button>
+            )}
+
             {/* Share Button (disabled until saved) */}
             <button
               type="button"
               disabled={!editingPosterId}
               onClick={() => {
                 if (!editingPosterId) return;
-                const p = savedPosters.find(sp => sp.poster_id === editingPosterId);
+                const p = savedPosters.find(sp => Number(sp.poster_id) === Number(editingPosterId));
                 if (p) {
                   setSharePoster(p);
                   setIsShareOpen(true);

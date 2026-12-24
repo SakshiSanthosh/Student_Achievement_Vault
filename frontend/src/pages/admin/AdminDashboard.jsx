@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { userService } from '../../services/userService';
 import { StatCard } from '../../components/common/StatCard';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import {
   Users,
   GraduationCap,
@@ -34,7 +35,7 @@ export const AdminDashboard = () => {
 
   const totalUsers = users.length;
   const students = users.filter(u => u.role === 'STUDENT').length;
-  const faculty = users.filter(u => u.role === 'FACULTY').length;
+  const faculty = users.filter(u => u.role === 'COORDINATOR').length;
   const admins = users.filter(u => u.role === 'ADMIN').length;
   const activeUsers = users.filter(u => u.is_active).length;
   const inactiveUsers = users.filter(u => !u.is_active).length;
@@ -133,10 +134,10 @@ export const AdminDashboard = () => {
               key={u.user_id}
               className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3.5"
             >
-              <img
+              <UserAvatar
                 src={u.photo_url}
-                alt={u.name}
-                className="w-10 h-10 rounded-full object-cover ring-2 ring-slate-200 shrink-0"
+                name={u.name}
+                className="w-10 h-10 rounded-full ring-2 ring-slate-200"
               />
               <div className="truncate flex-1">
                 <h4 className="text-xs font-bold text-slate-900 truncate">{u.name}</h4>
@@ -146,14 +147,16 @@ export const AdminDashboard = () => {
                     className={`px-2 py-0.2 rounded-full text-[9px] font-bold border ${
                       u.role === 'STUDENT'
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : u.role === 'FACULTY'
+                        : u.role === 'COORDINATOR'
                         ? 'bg-maroon-50 text-maroon-800 border-maroon-200'
                         : u.role === 'HOD'
                         ? 'bg-blue-50 text-blue-800 border-blue-200'
-                        : 'bg-purple-50 text-purple-800 border-purple-200'
+                        : u.role === 'ADMIN'
+                        ? 'bg-purple-50 text-purple-800 border-purple-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
                     }`}
                   >
-                    {u.role === 'FACULTY' ? 'COORDINATOR' : u.role}
+                    {u.role === 'FACULTY' ? 'FACULTY (No Access)' : u.role}
                   </span>
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${

@@ -4,9 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import { ForbiddenPage } from '../../pages/errors/ForbiddenPage';
 
 export const RoleGuard = ({ allowedRoles = [] }) => {
-  const { user, isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, initializing, loading } = useAuth();
 
-  if (loading) {
+  if (initializing || loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface">
         <div className="flex flex-col items-center gap-3">
@@ -26,9 +26,7 @@ export const RoleGuard = ({ allowedRoles = [] }) => {
   const userRole = (user.role || '').toUpperCase();
   const isAllowed =
     allowedRoles.length === 0 ||
-    allowedRoles.some((r) => r.toUpperCase() === userRole) ||
-    (allowedRoles.includes('FACULTY') && userRole === 'COORDINATOR') ||
-    (allowedRoles.includes('COORDINATOR') && userRole === 'FACULTY');
+    allowedRoles.some((r) => r.toUpperCase() === userRole);
 
   if (!isAllowed) {
     return <ForbiddenPage requiredRoles={allowedRoles} currentRole={user.role} />;

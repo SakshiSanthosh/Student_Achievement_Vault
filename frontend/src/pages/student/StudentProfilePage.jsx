@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { userService } from '../../services/userService';
 import { authService } from '../../services/authService';
+import { apiClient } from '../../services/apiClient';
 import { PhotoUpload } from '../../components/common/PhotoUpload';
+import { UserAvatar } from '../../components/common/UserAvatar';
 import {
   User,
   KeyRound,
@@ -20,6 +22,17 @@ export const StudentProfilePage = () => {
 
   const [name, setName] = useState(user?.name || '');
   const [photoUrl, setPhotoUrl] = useState(user?.photo_url || '');
+  const [selectedPhotoFile, setSelectedPhotoFile] = useState(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setName(user.name || '');
+      if (!selectedPhotoFile) {
+        setPhotoUrl(user.photo_url || '');
+      }
+    }
+  }, [user]);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -33,20 +46,26 @@ export const StudentProfilePage = () => {
       toastError('Name cannot be empty.');
       return;
     }
-    if (!photoUrl) {
+    if (!photoUrl && !selectedPhotoFile) {
       toastError('Profile photo is mandatory.');
       return;
     }
 
+    setSavingProfile(true);
     try {
+      if (selectedPhotoFile) {
+        await apiClient.uploadFile('/files/photo', selectedPhotoFile);
+      }
       await userService.updateUser(user.user_id, {
         name: name.trim(),
-        photo_file_id: photoUrl,
       });
+      setSelectedPhotoFile(null);
       await reloadUser();
       success('Profile details updated successfully!');
     } catch (err) {
       toastError(err.message || 'Profile update failed.');
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -90,10 +109,11 @@ export const StudentProfilePage = () => {
         {/* Left Column: ID Card Preview */}
         <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card flex flex-col items-center text-center">
           <div className="w-28 h-28 rounded-full ring-4 ring-maroon-700/20 overflow-hidden shadow-md mb-4 bg-slate-100">
-            <img
+            <UserAvatar
               src={photoUrl || user?.photo_url}
-              alt={name}
-              className="w-full h-full object-cover"
+              name={name || user?.name}
+              className="w-full h-full rounded-full"
+              fallbackClassName="bg-maroon-100 text-maroon-800 text-2xl font-black"
             />
           </div>
 
@@ -145,7 +165,10 @@ export const StudentProfilePage = () => {
               <div>
                 <PhotoUpload
                   value={photoUrl}
-                  onChange={(newUrl) => setPhotoUrl(newUrl)}
+                  onChange={(newUrl, file) => {
+                    setPhotoUrl(newUrl);
+                    setSelectedPhotoFile(file || null);
+                  }}
                   label="Update Profile Photo (Circular Identification)"
                   required={true}
                 />
@@ -154,10 +177,11 @@ export const StudentProfilePage = () => {
               <div className="pt-2 flex justify-end">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition"
+                  disabled={savingProfile}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Save Profile Changes</span>
+                  <span>{savingProfile ? 'Saving...' : 'Save Profile Changes'}</span>
                 </button>
               </div>
             </form>

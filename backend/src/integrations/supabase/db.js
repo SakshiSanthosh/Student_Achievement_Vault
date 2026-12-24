@@ -4,17 +4,34 @@ const logger = require('../../utils/logger');
 // Select active client (Admin client preferred for server operations to avoid RLS lookup deadlocks)
 const client = () => supabaseAdmin || supabase;
 
+const USER_BASE_COLUMNS = 'user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id';
+const USER_FULL_COLUMNS = `${USER_BASE_COLUMNS}, approval_status, approved_by, approved_at, rejection_reason`;
+
+function isMissingApprovalColumnError(error) {
+  return Boolean(
+    error &&
+    (error.code === '42703' || error.code === 'PGRST204' ||
+      /approval_status|approved_by|approved_at|rejection_reason/i.test(error.message || ''))
+  );
+}
+
 const db = {
   // =========================================================================
   // USERS
   // =========================================================================
   async getUserByAuthId(authId) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
-      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .select(USER_FULL_COLUMNS)
       .eq('auth_id', authId)
       .maybeSingle();
+
+    if (isMissingApprovalColumnError(error)) {
+      const retry = await client().from('users').select(USER_BASE_COLUMNS).eq('auth_id', authId).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error fetching user by auth_id', error);
@@ -26,11 +43,17 @@ const db = {
   async getUserByEmail(email) {
     if (!client()) return null;
     const normalized = email.trim().toLowerCase();
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
-      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .select(USER_FULL_COLUMNS)
       .ilike('email', normalized)
       .maybeSingle();
+
+    if (isMissingApprovalColumnError(error)) {
+      const retry = await client().from('users').select(USER_BASE_COLUMNS).ilike('email', normalized).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error fetching user by email', error);
@@ -42,11 +65,17 @@ const db = {
   async getUserByUsn(usn) {
     if (!client()) return null;
     const normalized = usn.trim().toUpperCase();
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
-      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .select(USER_FULL_COLUMNS)
       .ilike('usn_or_emp_id', normalized)
       .maybeSingle();
+
+    if (isMissingApprovalColumnError(error)) {
+      const retry = await client().from('users').select(USER_BASE_COLUMNS).ilike('usn_or_emp_id', normalized).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error fetching user by usn', error);
@@ -57,11 +86,17 @@ const db = {
 
   async getUserById(userId) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
-      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id')
+      .select(USER_FULL_COLUMNS)
       .eq('user_id', userId)
       .maybeSingle();
+
+    if (isMissingApprovalColumnError(error)) {
+      const retry = await client().from('users').select(USER_BASE_COLUMNS).eq('user_id', userId).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error fetching user by user_id', error);
@@ -72,15 +107,24 @@ const db = {
 
   async getUsers(filters = {}) {
     if (!client()) return [];
-    let query = client()
-      .from('users')
-      .select('user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at');
+    const runQuery = async (cols) => {
+      let query = client().from('users').select(cols);
+      if (filters.role) query = query.eq('role', filters.role);
+      if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
+      if (filters.dept_id) query = query.eq('dept_id', filters.dept_id);
+      if (filters.approval_status && cols === USER_FULL_COLUMNS) {
+        query = query.eq('approval_status', filters.approval_status);
+      }
+      return await query.order('user_id', { ascending: true });
+    };
 
-    if (filters.role) query = query.eq('role', filters.role);
-    if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
-    if (filters.dept_id) query = query.eq('dept_id', filters.dept_id);
+    let { data, error } = await runQuery(USER_FULL_COLUMNS);
+    if (isMissingApprovalColumnError(error)) {
+      const retry = await runQuery(USER_BASE_COLUMNS);
+      data = retry.data;
+      error = retry.error;
+    }
 
-    const { data, error } = await query.order('user_id', { ascending: true });
     if (error) {
       logger.error('Error listing users', error);
       throw error;
@@ -90,11 +134,18 @@ const db = {
 
   async createUser(userData) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
       .insert([userData])
       .select()
       .single();
+
+    if (isMissingApprovalColumnError(error)) {
+      const { approval_status, approved_by, approved_at, rejection_reason, ...compat } = userData;
+      const retry = await client().from('users').insert([compat]).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error creating user', error);
@@ -105,12 +156,22 @@ const db = {
 
   async updateUser(userId, updates) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('users')
       .update(updates)
       .eq('user_id', userId)
       .select()
       .single();
+
+    if (isMissingApprovalColumnError(error)) {
+      const { approval_status, approved_by, approved_at, rejection_reason, ...compat } = updates;
+      if (Object.keys(compat).length === 0) {
+        return await this.getUserById(userId);
+      }
+      const retry = await client().from('users').update(compat).eq('user_id', userId).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Error updating user', error);
@@ -226,7 +287,7 @@ const db = {
       const { data: deptUsers, error: deptErr } = await client()
         .from('users')
         .select('user_id')
-        .eq('dept_id', filters.dept_id);
+        .eq('dept_id', Number(filters.dept_id));
 
       if (deptErr) {
         logger.error('Error resolving department users in getAchievements', deptErr);
@@ -238,27 +299,15 @@ const db = {
         return [];
       }
 
-      let teamIds = [];
-      try {
-        const { data: memberTeams } = await client()
-          .from('team_members')
-          .select('team_id')
-          .in('student_id', deptUserIds);
-        if (Array.isArray(memberTeams) && memberTeams.length > 0) {
-          teamIds = [...new Set(memberTeams.map(m => m.team_id).filter(Boolean))];
-        }
-      } catch (err) {
-        logger.warn('Failed to resolve dept team memberships:', err.message);
-      }
-
-      if (teamIds.length > 0) {
-        query = query.or(`student_id.in.(${deptUserIds.join(',')}),team_id.in.(${teamIds.join(',')})`);
-      } else {
-        query = query.in('student_id', deptUserIds);
-      }
+      // Scope department queries strictly to achievements owned by students of that department
+      query = query.in('student_id', deptUserIds);
     }
 
-    if (filters.category_id) query = query.eq('category_id', filters.category_id);
+    if (Array.isArray(filters.category_ids) && filters.category_ids.length > 0) {
+      query = query.in('category_id', filters.category_ids);
+    } else if (filters.category_id) {
+      query = query.eq('category_id', filters.category_id);
+    }
     if (filters.status) query = query.eq('status', filters.status);
     if (filters.level) query = query.eq('level', filters.level);
     if (filters.team_id) query = query.eq('team_id', filters.team_id);
@@ -756,13 +805,33 @@ const db = {
   },
 
   /**
-   * Returns the category assignment for a single coordinator, or null.
+   * Returns all category assignments for a single coordinator (supports multi-category Coordinators).
+   */
+  async getCoordinatorCategoriesForUser(coordinatorId) {
+    if (!client()) return [];
+    const { data, error } = await this._queryCoordinatorTable(q =>
+      q.select('assignment_id, coordinator_id, category_id, assigned_by, assigned_at')
+       .eq('coordinator_id', coordinatorId)
+       .order('category_id', { ascending: true })
+    );
+
+    if (error) {
+      logger.error('Error fetching coordinator categories for user', error);
+      throw error;
+    }
+    return data || [];
+  },
+
+  /**
+   * Returns the primary category assignment for a single coordinator, or null.
    */
   async getCoordinatorCategory(coordinatorId) {
     if (!client()) return null;
     const { data, error } = await this._queryCoordinatorTable(q =>
       q.select('assignment_id, coordinator_id, category_id, assigned_by, assigned_at')
        .eq('coordinator_id', coordinatorId)
+       .order('category_id', { ascending: true })
+       .limit(1)
        .maybeSingle()
     );
 
@@ -913,6 +982,139 @@ const db = {
 
     if (error) throw error;
     return true;
+  },
+
+  // ---------------------------------------------------------------------------
+  // STUDENT PARTICIPATIONS (No-Verification Self-Recorded Events)
+  // ---------------------------------------------------------------------------
+
+  async getParticipationsByStudent(studentId, filters = {}) {
+    if (!client()) return [];
+    let query = client()
+      .from('participations')
+      .select('*, categories(category_name)')
+      .eq('student_id', Number(studentId))
+      .order('event_date', { ascending: false })
+      .order('participation_id', { ascending: false });
+
+    if (filters.category_id) {
+      query = query.eq('category_id', Number(filters.category_id));
+    }
+    if (filters.level) {
+      query = query.eq('level', filters.level);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        (/participations/i.test(error.message || '') && /does not exist|could not find the table/i.test(error.message || ''))
+      ) {
+        logger.warn('participations table not found yet (Migration 008 pending); returning empty list.');
+        return [];
+      }
+      throw error;
+    }
+    return data || [];
+  },
+
+  async getParticipationById(participationId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('participations')
+      .select('*, categories(category_name)')
+      .eq('participation_id', Number(participationId))
+      .maybeSingle();
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        (/participations/i.test(error.message || '') && /does not exist|could not find the table/i.test(error.message || ''))
+      ) {
+        throw Object.assign(
+          new Error('Participations table is not initialized yet. Please run Migration 008.'),
+          { statusCode: 503 }
+        );
+      }
+      throw error;
+    }
+    return data || null;
+  },
+
+  async createParticipation(record) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('participations')
+      .insert([record])
+      .select('*, categories(category_name)')
+      .single();
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        (/participations/i.test(error.message || '') && /does not exist|could not find the table/i.test(error.message || ''))
+      ) {
+        throw Object.assign(
+          new Error('Participations table is not initialized yet. Please run Migration 008.'),
+          { statusCode: 503 }
+        );
+      }
+      throw error;
+    }
+    return data;
+  },
+
+  async updateParticipation(participationId, updates) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('participations')
+      .update(updates)
+      .eq('participation_id', Number(participationId))
+      .select('*, categories(category_name)')
+      .single();
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        (/participations/i.test(error.message || '') && /does not exist|could not find the table/i.test(error.message || ''))
+      ) {
+        throw Object.assign(
+          new Error('Participations table is not initialized yet. Please run Migration 008.'),
+          { statusCode: 503 }
+        );
+      }
+      throw error;
+    }
+    return data;
+  },
+
+  async deleteParticipation(participationId) {
+    if (!client()) return null;
+    const { data, error } = await client()
+      .from('participations')
+      .delete()
+      .eq('participation_id', Number(participationId))
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        (/participations/i.test(error.message || '') && /does not exist|could not find the table/i.test(error.message || ''))
+      ) {
+        throw Object.assign(
+          new Error('Participations table is not initialized yet. Please run Migration 008.'),
+          { statusCode: 503 }
+        );
+      }
+      throw error;
+    }
+    return data || true;
   },
 };
 

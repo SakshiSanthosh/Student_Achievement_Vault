@@ -7,7 +7,7 @@ const { authenticate } = require('../middleware/auth');
 const { requireRole, requireActiveUser } = require('../middleware/roleGuard');
 const { ROLES } = require('../constants/roles');
 
-const staff = [ROLES.ADMIN, ROLES.HOD, ROLES.COORDINATOR, ROLES.FACULTY];
+const staff = [ROLES.ADMIN, ROLES.HOD, ROLES.COORDINATOR];
 
 router.use(authenticate, requireActiveUser());
 

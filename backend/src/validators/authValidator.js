@@ -29,6 +29,18 @@ function validateRegister(body) {
   if (!body.photo_file_id && !body.photo_url) {
     errors.push('MANDATORY: Profile photo reference is required.');
   }
+  if (body.dept_id !== undefined && body.dept_id !== null && body.dept_id !== '') {
+    const deptIdNum = Number(body.dept_id);
+    if (!Number.isInteger(deptIdNum) || deptIdNum <= 0) {
+      errors.push('A valid academic department is required.');
+    }
+  }
+  if (body.year_of_study !== undefined && body.year_of_study !== null && body.year_of_study !== '') {
+    const yearNum = Number(body.year_of_study);
+    if (!Number.isInteger(yearNum) || yearNum < 1 || yearNum > 4) {
+      errors.push('Year of study must be between 1 and 4.');
+    }
+  }
   return errors;
 }
 

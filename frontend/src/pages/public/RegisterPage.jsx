@@ -1,10 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { PhotoUpload } from '../../components/common/PhotoUpload';
 import { userService } from '../../services/userService';
 import { authService } from '../../services/authService';
+import {
+  REGISTRATION_SUCCESS_MESSAGE,
+  RESEND_VERIFICATION_SUCCESS_MESSAGE,
+  RESEND_COOLDOWN_SECONDS,
+  getRemainingCooldownSeconds,
+  isValidInstitutionalEmail,
+  mapResendErrorMessage,
+} from '../../utils/authSessionHelpers';
 import { Award, UserCheck, AlertCircle, CheckCircle2, ArrowRight, Mail } from 'lucide-react';
 
 export const RegisterPage = () => {
@@ -46,8 +54,30 @@ export const RegisterPage = () => {
 
   const [errors, setErrors] = useState({});
   const [generalError, setGeneralError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [verificationState, setVerificationState] = useState(null);
   const [resendingEmail, setResendingEmail] = useState(false);
+  const [resendSuccess, setResendSuccess] = useState('');
+  const [resendError, setResendError] = useState('');
+  const [lastResentAt, setLastResentAt] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+  const isBusy = submitting || loading;
+
+  useEffect(() => {
+    if (!lastResentAt) return undefined;
+    const update = () => {
+      const remaining = getRemainingCooldownSeconds(lastResentAt);
+      setCooldownSeconds(remaining);
+      return remaining;
+    };
+    if (update() <= 0) return undefined;
+    const timer = setInterval(() => {
+      if (update() <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lastResentAt]);
 
   const validate = () => {
     const errs = {};
@@ -91,6 +121,8 @@ export const RegisterPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || isBusy) return;
+
     setGeneralError('');
 
     if (!validate()) {
@@ -102,16 +134,18 @@ export const RegisterPage = () => {
       return;
     }
 
+    submittingRef.current = true;
+    setSubmitting(true);
     try {
       const newUser = await register(formData);
       if (newUser?.requiresEmailVerification) {
-        const msg =
-          newUser.verificationMessage ||
-          'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.';
+        const msg = newUser.verificationMessage || REGISTRATION_SUCCESS_MESSAGE;
         setVerificationState({
           email: newUser.email || formData.email.trim().toLowerCase(),
           message: msg,
         });
+        setResendSuccess('');
+        setResendError('');
         success(msg);
       } else {
         success(`Registration complete! Welcome, ${newUser.name}.`);
@@ -120,17 +154,34 @@ export const RegisterPage = () => {
     } catch (err) {
       setGeneralError(err.message || 'Registration failed.');
       toastError(err.message || 'Registration failed');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   };
 
   const handleResendVerification = async () => {
-    if (!verificationState?.email) return;
+    if (!verificationState?.email || resendingEmail || cooldownSeconds > 0) return;
+
+    setResendSuccess('');
+    setResendError('');
+    if (!isValidInstitutionalEmail(verificationState.email)) {
+      setResendError('Please verify your institutional email address format.');
+      return;
+    }
+
     setResendingEmail(true);
     try {
       const res = await authService.resendConfirmation(verificationState.email);
-      success(res?.message || 'Verification email resent! Please check your inbox and spam folder.');
+      const okMsg = res?.message || RESEND_VERIFICATION_SUCCESS_MESSAGE;
+      setResendSuccess(okMsg);
+      setLastResentAt(Date.now());
+      setCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+      success(okMsg);
     } catch (err) {
-      toastError(err.message || 'Failed to resend verification email.');
+      const mapped = mapResendErrorMessage(err);
+      setResendError(mapped);
+      toastError(mapped);
     } finally {
       setResendingEmail(false);
     }
@@ -174,15 +225,33 @@ export const RegisterPage = () => {
                 </p>
               </div>
 
+              {resendSuccess && (
+                <div className="max-w-md mx-auto p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                  {resendSuccess}
+                </div>
+              )}
+
+              {resendError && (
+                <div className="max-w-md mx-auto p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                  {resendError}
+                </div>
+              )}
+
               <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
                 <button
                   type="button"
                   onClick={handleResendVerification}
-                  disabled={resendingEmail}
+                  disabled={resendingEmail || cooldownSeconds > 0}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition disabled:opacity-50"
                 >
                   <Mail className="w-4 h-4 text-maroon-700" />
-                  <span>{resendingEmail ? 'Resending...' : 'Resend Verification Email'}</span>
+                  <span>
+                    {resendingEmail
+                      ? 'Sending verification email...'
+                      : cooldownSeconds > 0
+                        ? `Resend Verification Email (${cooldownSeconds}s)`
+                        : 'Resend Verification Email'}
+                  </span>
                 </button>
                 <Link
                   to="/login"
@@ -358,25 +427,36 @@ export const RegisterPage = () => {
               </div>
             </div>
 
+            {isBusy && (
+              <div className="p-3.5 rounded-xl bg-maroon-50 border border-maroon-200 text-maroon-900 text-xs flex items-center gap-2.5 animate-fadeIn">
+                <span className="w-4 h-4 border-2 border-maroon-700/30 border-t-maroon-700 rounded-full animate-spin shrink-0" />
+                <span className="font-semibold">
+                  Creating your account and sending verification email... Please wait and do not submit again.
+                </span>
+              </div>
+            )}
+
             {/* Submit Button */}
             <button
               type="submit"
-              disabled={loading || !formData.photo_url}
+              disabled={isBusy || !formData.photo_url}
               className={`w-full py-3 px-4 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 ${
-                !formData.photo_url
+                !formData.photo_url || isBusy
                   ? 'bg-slate-400 cursor-not-allowed opacity-75'
                   : 'bg-maroon-700 hover:bg-maroon-800'
               }`}
             >
-              {loading ? (
+              {isBusy ? (
                 <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <UserCheck className="w-4 h-4" />
               )}
               <span>
-                {formData.photo_url
-                  ? 'Complete Registration'
-                  : 'Upload Photo to Enable Registration'}
+                {isBusy
+                  ? 'Creating your account and sending verification email...'
+                  : formData.photo_url
+                    ? 'Complete Registration'
+                    : 'Upload Photo to Enable Registration'}
               </span>
             </button>
 

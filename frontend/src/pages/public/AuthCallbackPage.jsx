@@ -4,14 +4,23 @@ import { supabase } from '../../services/supabaseClient';
 import { authService } from '../../services/authService';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  RESEND_COOLDOWN_SECONDS,
+  RESEND_VERIFICATION_SUCCESS_MESSAGE,
+  getRemainingCooldownSeconds,
+  isValidInstitutionalEmail,
+  mapResendErrorMessage,
+  parseAuthUrlFeedback,
+} from '../../utils/authSessionHelpers';
 import { Award, CheckCircle2, AlertCircle, Mail, Loader2, ArrowRight } from 'lucide-react';
 
 function getHomePathForRole(role) {
   const normalized = (role || '').toUpperCase();
   if (normalized === 'ADMIN') return '/admin/dashboard';
   if (normalized === 'HOD') return '/hod/dashboard';
-  if (normalized === 'COORDINATOR' || normalized === 'FACULTY') return '/faculty/dashboard';
-  return '/student/dashboard';
+  if (normalized === 'COORDINATOR') return '/faculty/dashboard';
+  if (normalized === 'STUDENT') return '/student/dashboard';
+  return '/login';
 }
 
 export const AuthCallbackPage = () => {
@@ -24,16 +33,34 @@ export const AuthCallbackPage = () => {
   const [message, setMessage] = useState('Verifying your institutional email confirmation link...');
   const [resendEmail, setResendEmail] = useState('');
   const [resending, setResending] = useState(false);
+  const [resendSuccess, setResendSuccess] = useState('');
+  const [resendError, setResendError] = useState('');
+  const [lastResentAt, setLastResentAt] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!lastResentAt) return undefined;
+    const update = () => {
+      const remaining = getRemainingCooldownSeconds(lastResentAt);
+      setCooldownSeconds(remaining);
+      return remaining;
+    };
+    if (update() <= 0) return undefined;
+    const timer = setInterval(() => {
+      if (update() <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lastResentAt]);
 
   useEffect(() => {
     let active = true;
 
     const processCallback = async () => {
       try {
-        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-        const errorDesc = searchParams.get('error_description') || hashParams.get('error_description');
-        if (errorDesc) {
-          throw new Error(errorDesc);
+        const urlFeedback = parseAuthUrlFeedback(window.location.search, window.location.hash);
+        if (urlFeedback.hasError) {
+          await authService.clearInvalidLocalAuthStateIfNeeded().catch(() => {});
+          throw new Error(urlFeedback.message);
         }
 
         const code = searchParams.get('code');
@@ -55,7 +82,12 @@ export const AuthCallbackPage = () => {
         if (sessionErr) throw sessionErr;
 
         if (sessionData?.session) {
-          const restored = await authService.restoreSession();
+          let restored = null;
+          try {
+            restored = await authService.restoreSession();
+          } catch (restoreErr) {
+            // Fall through to verified guidance cleanly
+          }
           await reloadUser();
           if (!active) return;
 
@@ -73,11 +105,17 @@ export const AuthCallbackPage = () => {
 
         if (!active) return;
         setStatus('verified');
-        setMessage('Your institutional email has been confirmed. Please sign in with your email and password.');
+        setMessage('Your institutional email has been confirmed! You can now sign in with your credentials.');
       } catch (err) {
+        await authService.clearInvalidLocalAuthStateIfNeeded().catch(() => {});
         if (!active) return;
         setStatus('error');
-        setMessage(err.message || 'Verification link is invalid or has expired.');
+        const raw = String(err?.message || '');
+        if (/expired|otp_expired|invalid/i.test(raw)) {
+          setMessage('Your verification link has expired or has already been used. Enter your registered institutional email below to request a new verification link.');
+        } else {
+          setMessage(raw || 'Verification link is invalid or has expired.');
+        }
       }
     };
 
@@ -89,16 +127,31 @@ export const AuthCallbackPage = () => {
 
   const handleResend = async (e) => {
     e.preventDefault();
-    if (!resendEmail.trim()) {
-      toastError('Please enter your registered institutional email.');
+    if (resending || cooldownSeconds > 0) return;
+
+    setResendSuccess('');
+    setResendError('');
+
+    const normalized = resendEmail.trim().toLowerCase();
+    if (!isValidInstitutionalEmail(normalized)) {
+      const msg = 'Please enter a valid registered institutional email address.';
+      setResendError(msg);
+      toastError(msg);
       return;
     }
+
     setResending(true);
     try {
-      const res = await authService.resendConfirmation(resendEmail);
-      success(res?.message || 'Verification email sent! Please check your inbox and spam folder.');
+      const res = await authService.resendConfirmation(normalized);
+      const okMsg = res?.message || RESEND_VERIFICATION_SUCCESS_MESSAGE;
+      setResendSuccess(okMsg);
+      setLastResentAt(Date.now());
+      setCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+      success(okMsg);
     } catch (err) {
-      toastError(err.message || 'Unable to resend verification link.');
+      const mapped = mapResendErrorMessage(err);
+      setResendError(mapped);
+      toastError(mapped);
     } finally {
       setResending(false);
     }
@@ -158,6 +211,16 @@ export const AuthCallbackPage = () => {
                 <label className="block text-xs font-semibold text-slate-700">
                   Request a New Verification Link
                 </label>
+                {resendSuccess && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                    {resendSuccess}
+                  </div>
+                )}
+                {resendError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                    {resendError}
+                  </div>
+                )}
                 <input
                   type="email"
                   required
@@ -168,11 +231,17 @@ export const AuthCallbackPage = () => {
                 />
                 <button
                   type="submit"
-                  disabled={resending}
+                  disabled={resending || cooldownSeconds > 0}
                   className="w-full py-2.5 px-4 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <Mail className="w-4 h-4" />
-                  <span>{resending ? 'Sending...' : 'Resend Confirmation Email'}</span>
+                  <span>
+                    {resending
+                      ? 'Sending verification email...'
+                      : cooldownSeconds > 0
+                        ? `Resend Verification Email (${cooldownSeconds}s)`
+                        : 'Resend Verification Email'}
+                  </span>
                 </button>
               </form>
 

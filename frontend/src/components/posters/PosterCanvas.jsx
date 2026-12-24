@@ -14,6 +14,7 @@ import {
   Upload,
   Trash2,
   Camera,
+  Check,
 } from 'lucide-react';
 
 export const PosterCanvas = ({

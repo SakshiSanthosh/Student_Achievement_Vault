@@ -2,13 +2,16 @@ const { supabase, supabaseAdmin } = require('../integrations/supabase/client');
 const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
 const env = require('../config/env');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const logger = require('../utils/logger');
 
 const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
 
 function getRedirectUrl() {
-  const base = (env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  const firstOrigin = String(env.FRONTEND_URL || 'http://localhost:5173')
+    .split(',')[0]
+    .trim();
+  const base = (firstOrigin || 'http://localhost:5173').replace(/\/+$/, '');
   return `${base}/auth/callback`;
 }
 
@@ -41,7 +44,14 @@ const authService = {
       );
     }
 
-    if (!appUser.is_active) {
+    if (normalizeRole(appUser.role) === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access. Contact an Administrator if Coordinator access is required.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
       throw Object.assign(
         new Error('Your institutional account has been deactivated. Please contact SMVITM Admin.'),
         { statusCode: 403 }
@@ -111,20 +121,12 @@ const authService = {
       throw Object.assign(new Error('Authentication service is currently unconfigured.'), { statusCode: 503 });
     }
 
-    // 3. CASE A: USN not found in registered student records
+    // 3. CASE A: Completely new student (USN not yet in public.users)
     if (!studentRecord) {
-      if (process.env.ALLOW_UNPROVISIONED_STUDENT_REGISTRATION === 'true') {
-        return this._createUnprovisionedStudent(studentData, normalizedEmail, normalizedUsn, authClient);
-      }
-
-      throw Object.assign(
-        new Error('USN not found in registered student records. Please ensure your USN is correct, or contact the college administration to be added to the student roster.'),
-        { statusCode: 404 }
-      );
+      return await this._registerNewStudent(studentData, normalizedEmail, normalizedUsn, existingByEmail, authClient);
     }
 
-    // 4. CASE B: Student record exists — enforce institutional rules
-    // 4.1. Check if already linked with auth_id (check whether unconfirmed vs confirmed)
+    // 4. CASE B: Existing institutional student record — link auth_id cleanly without duplicating
     if (studentRecord.auth_id) {
       if (supabaseAdmin?.auth?.admin?.getUserById) {
         try {
@@ -150,7 +152,7 @@ const authService = {
     }
 
     // 4.2. Validate eligibility before creating credentials in Auth provider
-    if (!studentRecord.is_active) {
+    if (!studentRecord.is_active && studentRecord.approval_status !== 'Pending') {
       throw Object.assign(
         new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
         { statusCode: 403 }
@@ -223,29 +225,8 @@ const authService = {
       if (!studentRecord.email) {
         additionalUpdates.email = normalizedEmail;
       }
-      if (studentData.photo_url && studentData.photo_url.startsWith('data:image/')) {
-        try {
-          const matches = studentData.photo_url.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-          if (matches) {
-            const mimeType = matches[1];
-            const buffer = Buffer.from(matches[2], 'base64');
-            const ext = mimeType.split('/')[1] || 'jpg';
-            const storagePath = `students/profile_${studentRecord.user_id}_${Date.now()}.${ext}`;
-            await storageService.uploadFile({
-              bucket: storageService.BUCKETS.PROFILE_PHOTOS,
-              path: storagePath,
-              buffer,
-              mimeType,
-              upsert: true,
-            });
-            additionalUpdates.photo_file_id = `sb:${storageService.BUCKETS.PROFILE_PHOTOS}/${storagePath}`;
-          }
-        } catch (uploadErr) {
-          logger.warn('Failed to upload profile photo to Supabase Storage, using fallback:', uploadErr);
-          additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
-        }
-      } else if (studentData.photo_file_id || studentData.photo_url) {
-        additionalUpdates.photo_file_id = studentData.photo_file_id || studentData.photo_url;
+      if (studentData.photo_url || studentData.photo_file_id) {
+        additionalUpdates.photo_file_id = await this._uploadRegistrationPhoto(studentRecord.user_id, studentData);
       }
       if (studentData.year_of_study && !studentRecord.year_of_study) {
         additionalUpdates.year_of_study = Number(studentData.year_of_study);
@@ -276,11 +257,63 @@ const authService = {
     };
   },
 
-  async _createUnprovisionedStudent(studentData, normalizedEmail, normalizedUsn, authClient) {
+  async _uploadRegistrationPhoto(userId, studentData) {
+    if (studentData.photo_url && String(studentData.photo_url).startsWith('data:image/')) {
+      try {
+        const matches = String(studentData.photo_url).match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+        if (matches && storageService?.uploadFile) {
+          const mimeType = matches[1];
+          const buffer = Buffer.from(matches[2], 'base64');
+          const ext = mimeType.split('/')[1] || 'jpg';
+          const storagePath = `students/profile_${userId}_${Date.now()}.${ext}`;
+          await storageService.uploadFile({
+            bucket: storageService.BUCKETS.PROFILE_PHOTOS,
+            path: storagePath,
+            buffer,
+            mimeType,
+            upsert: true,
+          });
+          return `sb:${storageService.BUCKETS.PROFILE_PHOTOS}/${storagePath}`;
+        }
+      } catch (uploadErr) {
+        logger.warn('Failed to upload profile photo to Supabase Storage, preserving safe reference:', uploadErr);
+      }
+    }
+    return studentData.photo_file_id || studentData.photo_url || null;
+  },
+
+  async _registerNewStudent(studentData, normalizedEmail, normalizedUsn, existingByEmail, authClient) {
+    // 1. Prevent duplicate emails before calling Supabase Auth
+    if (existingByEmail) {
+      throw Object.assign(
+        new Error('An institutional account with this email address already exists.'),
+        { statusCode: 409 }
+      );
+    }
+
+    // 2. Validate department & year server-side (never trust client-supplied role/status)
+    const deptId = Number(studentData.dept_id);
+    if (!Number.isInteger(deptId) || deptId <= 0) {
+      throw Object.assign(new Error('A valid academic department is required.'), { statusCode: 400 });
+    }
+    if (db.getDepartments) {
+      const depts = await db.getDepartments();
+      if (Array.isArray(depts) && depts.length > 0 && !depts.some((d) => Number(d.dept_id) === deptId)) {
+        throw Object.assign(new Error('Selected academic department does not exist.'), { statusCode: 400 });
+      }
+    }
+
+    const yearOfStudy = Number(studentData.year_of_study);
+    if (!Number.isInteger(yearOfStudy) || yearOfStudy < 1 || yearOfStudy > 4) {
+      throw Object.assign(new Error('Year of study must be between 1 and 4.'), { statusCode: 400 });
+    }
+
+    // 3. Create Supabase Auth account (always role = Student; email verification required)
     const { data: authData, error: authError } = await authClient.auth.signUp({
       email: normalizedEmail,
       password: studentData.password,
       options: {
+        emailRedirectTo: getRedirectUrl(),
         data: {
           name: studentData.name.trim(),
           usn: normalizedUsn,
@@ -290,7 +323,7 @@ const authService = {
     });
 
     if (authError) {
-      logger.error('Supabase auth signup failed', authError);
+      logger.error('Supabase auth signup failed for new student', authError);
       throw Object.assign(
         new Error(authError.message || 'Registration failed at authentication service.'),
         { statusCode: authError.status || 400 }
@@ -299,37 +332,72 @@ const authService = {
 
     if (authData.user?.identities && authData.user.identities.length === 0) {
       throw Object.assign(
-        new Error('An authentication account with this email address already exists. Please sign in instead.'),
-        { statusCode: 409 }
+        new Error('An authentication account with this email address already exists. Please sign in or resend your verification email.'),
+        { statusCode: 409, code: 'ACCOUNT_EXISTS', email: normalizedEmail }
       );
     }
 
     const authId = authData.user?.id || null;
+    if (!authId) {
+      throw Object.assign(
+        new Error('Authentication provider did not return a valid user identity.'),
+        { statusCode: 500 }
+      );
+    }
 
+    // 4. Create active institutional student record (email verification required via Supabase Auth before sign in)
     let newUser;
     try {
+      const safeInitialPhoto =
+        studentData.photo_file_id ||
+        (studentData.photo_url && !String(studentData.photo_url).startsWith('data:image/')
+          ? studentData.photo_url
+          : null);
+
       newUser = await db.createUser({
         auth_id: authId,
         usn_or_emp_id: normalizedUsn,
         name: studentData.name.trim(),
         email: normalizedEmail,
         role: ROLES.STUDENT,
-        dept_id: studentData.dept_id || 1,
-        year_of_study: Number(studentData.year_of_study) || 1,
-        photo_file_id: studentData.photo_file_id || studentData.photo_url || null,
+        dept_id: deptId,
+        year_of_study: yearOfStudy,
+        photo_file_id: safeInitialPhoto,
         is_active: true,
+        approval_status: 'Approved',
         created_at: new Date().toISOString(),
       });
+
+      if (newUser?.user_id && studentData.photo_url && String(studentData.photo_url).startsWith('data:image/')) {
+        const uploadedRef = await this._uploadRegistrationPhoto(newUser.user_id, studentData);
+        if (uploadedRef && db.updateUser) {
+          newUser = (await db.updateUser(newUser.user_id, { photo_file_id: uploadedRef })) || newUser;
+        }
+      }
     } catch (createErr) {
       logger.error('Failed to insert new student record in database', createErr);
       await this._cleanupOrphanedAuthUser(authId);
-      throw createErr;
+      const isUniqueViolation =
+        createErr?.code === '23505' || /duplicate key|already exists/i.test(createErr?.message || '');
+      if (isUniqueViolation) {
+        throw Object.assign(
+          new Error('A student account with this USN or email already exists.'),
+          { statusCode: 409 }
+        );
+      }
+      throw Object.assign(
+        new Error(createErr?.message || 'Failed to create student profile. Please try again.'),
+        { statusCode: createErr?.statusCode || 500 }
+      );
     }
 
+    const enrichedUser = await attachResolvedPhotoUrl(newUser);
+
     return {
-      user: newUser,
-      session: authData.session || null,
-      requiresEmailVerification: !authData.session,
+      user: enrichedUser,
+      session: null,
+      requiresEmailVerification: true,
+      confirmationEmailSent: Boolean(authData.user?.confirmation_sent_at || authData.session),
       is_claimed: false,
     };
   },
@@ -355,8 +423,11 @@ const authService = {
 
   async resendConfirmation(email) {
     const normalizedEmail = (email || '').trim().toLowerCase();
-    if (!normalizedEmail) {
-      throw Object.assign(new Error('Valid institutional email is required.'), { statusCode: 400 });
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw Object.assign(
+        new Error('Please provide a valid registered institutional email address.'),
+        { statusCode: 400 }
+      );
     }
 
     const appUser = await db.getUserByEmail(normalizedEmail);
@@ -364,6 +435,20 @@ const authService = {
       throw Object.assign(
         new Error('No registered institutional account was found with this email address.'),
         { statusCode: 404 }
+      );
+    }
+
+    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
+      throw Object.assign(
+        new Error('This institutional account has been deactivated. Please contact SMVITM Admin.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (normalizeRole(appUser.role) === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
       );
     }
 
@@ -396,6 +481,16 @@ const authService = {
 
     if (error) {
       logger.error(`Failed to resend confirmation email to ${normalizedEmail}:`, error);
+      const isRateLimit =
+        error.status === 429 ||
+        error.code === 'over_email_send_rate_limit' ||
+        /rate limit|only request this after/i.test(error.message || '');
+      if (isRateLimit) {
+        throw Object.assign(
+          new Error('Please wait a minute before requesting another verification link.'),
+          { statusCode: 429 }
+        );
+      }
       throw Object.assign(
         new Error(error.message || 'Failed to resend verification email. Please check SMTP configuration or try again shortly.'),
         { statusCode: error.status || 400 }
@@ -405,7 +500,7 @@ const authService = {
     return {
       success: true,
       email: normalizedEmail,
-      message: 'A new verification link has been sent to your institutional email address. Please check your inbox and spam folder.',
+      message: 'A new verification link has been sent to your registered institutional email address. Please check your inbox and spam folder.',
     };
   },
 
@@ -520,7 +615,9 @@ const authService = {
       return { success: true, message: 'If this email is registered, password reset instructions have been sent.' };
     }
 
-    const { error } = await authClient.auth.resetPasswordForEmail(normalizedEmail);
+    const { error } = await authClient.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo: getRedirectUrl(),
+    });
     if (error) {
       logger.warn(`Password reset request failed for ${normalizedEmail}:`, error);
       // Still return success to avoid revealing account existence

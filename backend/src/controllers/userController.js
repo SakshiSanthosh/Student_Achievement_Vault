@@ -1,6 +1,6 @@
 const userService = require('../services/userService');
 const authService = require('../services/authService');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const { successResponse, errorResponse } = require('../utils/response');
 
 const userController = {
@@ -12,10 +12,28 @@ const userController = {
         dept_id: req.query.dept_id ? Number(req.query.dept_id) : undefined,
       };
 
-      // If calling user is a Student, restrict search strictly to active Students (for team member selection)
-      if (req.user && req.user.role === ROLES.STUDENT) {
+      // Role-scoped directory visibility
+      const callerRole = req.user ? normalizeRole(req.user.role) : null;
+      if (callerRole === ROLES.FACULTY) {
+        return errorResponse(
+          res,
+          'Access denied: Faculty accounts do not have application access.',
+          403
+        );
+      } else if (callerRole === ROLES.STUDENT) {
         filters.role = ROLES.STUDENT;
         filters.is_active = true;
+      } else if (callerRole === ROLES.HOD) {
+        if (!req.user.dept_id) {
+          return errorResponse(
+            res,
+            `Access denied: ${req.user.role} account has no assigned department.`,
+            403
+          );
+        }
+        filters.dept_id = Number(req.user.dept_id);
+      } else if (callerRole && callerRole !== ROLES.ADMIN && callerRole !== ROLES.COORDINATOR) {
+        return errorResponse(res, 'Access denied: Unauthorized role.', 403);
       }
 
       const users = await userService.getUsers(filters);
@@ -27,7 +45,12 @@ const userController = {
 
   async getUserById(req, res, next) {
     try {
-      const user = await userService.getUserById(Number(req.params.id));
+      const targetId = Number(req.params.id);
+      if (!targetId || Number.isNaN(targetId)) {
+        return errorResponse(res, 'Invalid user ID.', 400);
+      }
+
+      const user = await userService.getUserById(targetId, req.user);
       return successResponse(res, user, 'User retrieved successfully.');
     } catch (err) {
       next(err);

@@ -427,12 +427,12 @@ export const SharePosterModal = ({ poster, isOpen, onClose }) => {
 
             {/* Email Body */}
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
-              {/* Demo Mode Notice */}
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              {/* Email Delivery Notice */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 text-maroon-700 mt-0.5" />
                 <div>
-                  <span className="font-bold">Demo mode: </span>
-                  <span>emails are not actually sent until the backend is connected.</span>
+                  <span className="font-bold">Authenticated Email Dispatch: </span>
+                  <span>Emails are sent via the backend poster endpoint for Coordinators and Admins.</span>
                 </div>
               </div>
 

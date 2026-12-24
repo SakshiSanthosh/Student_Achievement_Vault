@@ -1,10 +1,64 @@
 import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
 import { supabase } from './supabaseClient';
 import { apiClient, setAuthToken, clearAuthToken } from './apiClient';
+import {
+  isSessionExpired,
+  isValidInstitutionalEmail,
+  REGISTRATION_SUCCESS_MESSAGE,
+} from '../utils/authSessionHelpers';
+
+let authTransitionCount = 0;
 
 export const authService = {
+  isAuthTransitionInProgress: () => authTransitionCount > 0,
+
   getCurrentUser: () => {
     return getFromStorage(STORAGE_KEYS.CURRENT_USER, null);
+  },
+
+  /**
+   * Clears only broken/stale local auth tokens without affecting server state unnecessarily.
+   */
+  clearStaleSession: async () => {
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch (e) {
+      // Ignore client storage cleanup errors
+    }
+    clearAuthToken();
+    saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+  },
+
+  /**
+   * Ensures expired or orphaned local tokens are cleaned while leaving valid sessions untouched.
+   */
+  clearInvalidLocalAuthStateIfNeeded: async () => {
+    try {
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (error) {
+        await authService.clearStaleSession();
+        return null;
+      }
+      if (!session?.access_token) {
+        clearAuthToken();
+        saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+        return null;
+      }
+      if (isSessionExpired(session)) {
+        const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+        if (refreshError || !refreshData?.session?.access_token) {
+          await authService.clearStaleSession();
+          return null;
+        }
+        setAuthToken(refreshData.session.access_token);
+        return refreshData.session;
+      }
+      return session;
+    } catch (err) {
+      clearAuthToken();
+      saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+      return null;
+    }
   },
 
   /**
@@ -16,66 +70,96 @@ export const authService = {
       throw new Error('Please enter both email address and password.');
     }
 
-    // 1. Authenticate with Supabase Auth
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-      email: normalizedEmail,
-      password,
-    });
-
-    if (authError || !authData?.session) {
-      const msg = authError?.message || 'Invalid email or password.';
-      const isUnconfirmed =
-        authError?.code === 'email_not_confirmed' ||
-        /email not confirmed|not verified|confirm your email/i.test(msg);
-      if (isUnconfirmed) {
-        const err = new Error(
-          'Your institutional email is not verified yet. Check your inbox/spam folder or resend the confirmation email.'
-        );
-        err.code = 'EMAIL_NOT_CONFIRMED';
-        throw err;
-      }
-      throw new Error(msg);
-    }
-
-    // 2. Persist Supabase access token in apiClient
-    setAuthToken(authData.session.access_token);
-
-    // 3. Fetch institutional user profile (verified server-side)
-    let profile = null;
+    authTransitionCount += 1;
     try {
-      profile = await apiClient.get('/auth/profile');
-    } catch (apiErr) {
-      // Direct Supabase database lookup fallback if backend API is not yet reached
-      const { data: dbUser, error: dbErr } = await supabase
-        .from('users')
-        .select('*')
-        .or(`auth_id.eq.${authData.user.id},email.eq.${normalizedEmail}`)
-        .single();
+      // Purge any stale/expired local token state before attempting fresh login
+      await authService.clearInvalidLocalAuthStateIfNeeded();
 
-      if (dbErr || !dbUser) {
-        throw new Error('No institutional profile found for this user.');
+      // 1. Authenticate with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
+
+      if (authError || !authData?.session) {
+        const msg = authError?.message || 'Invalid email or password.';
+        const isUnconfirmed =
+          authError?.code === 'email_not_confirmed' ||
+          /email not confirmed|not verified|confirm your email/i.test(msg);
+        if (isUnconfirmed) {
+          const err = new Error(
+            'Your institutional email is not verified yet. Please check your inbox and spam folder, or click Resend Verification Email below.'
+          );
+          err.code = 'EMAIL_NOT_CONFIRMED';
+          throw err;
+        }
+        if (/invalid login credentials/i.test(msg)) {
+          throw new Error('Invalid email or password.');
+        }
+        throw new Error(msg);
       }
-      profile = dbUser;
+
+      // 2. Persist Supabase access token in apiClient
+      let accessToken = authData.session.access_token;
+      setAuthToken(accessToken);
+
+      // 3. Fetch institutional user profile (strictly verified server-side; pass fresh token explicitly)
+      let profile = null;
+      try {
+        profile = await apiClient.get('/auth/profile', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          skipAuthClear: true,
+        });
+      } catch (apiErr) {
+        if (apiErr?.status === 401) {
+          const { data: refreshData } = await supabase.auth.refreshSession().catch(() => ({ data: {} }));
+          if (refreshData?.session?.access_token) {
+            accessToken = refreshData.session.access_token;
+            setAuthToken(accessToken);
+            profile = await apiClient.get('/auth/profile', {
+              headers: { Authorization: `Bearer ${accessToken}` },
+              skipAuthClear: true,
+            }).catch((retryErr) => {
+              throw retryErr;
+            });
+          } else {
+            await authService.clearStaleSession();
+            throw new Error('Unable to establish an active session. Please try signing in again.');
+          }
+        } else {
+          await authService.clearStaleSession();
+          const err = new Error(apiErr?.message || 'Unable to verify institutional profile.');
+          err.status = apiErr?.status;
+          err.code = apiErr?.code;
+          throw err;
+        }
+      }
+
+      if (!profile) {
+        await authService.clearStaleSession();
+        throw new Error('Unable to retrieve user profile.');
+      }
+
+      if (profile.is_active === false && profile.approval_status !== 'Pending') {
+        await authService.clearStaleSession();
+        throw new Error('Your account has been deactivated. Please contact SMVITM Admin.');
+      }
+
+      if ((profile.role || '').toUpperCase() === 'FACULTY') {
+        await authService.clearStaleSession();
+        throw new Error('Access denied: Faculty accounts do not have application access.');
+      }
+
+      const normalizedUser = {
+        ...profile,
+        role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
+      };
+
+      saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
+      return normalizedUser;
+    } finally {
+      authTransitionCount = Math.max(0, authTransitionCount - 1);
     }
-
-    if (!profile) {
-      throw new Error('Unable to retrieve user profile.');
-    }
-
-    if (profile.is_active === false) {
-      await supabase.auth.signOut().catch(() => {});
-      clearAuthToken();
-      saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
-      throw new Error('Your account has been deactivated. Please contact SMVITM Admin.');
-    }
-
-    const normalizedUser = {
-      ...profile,
-      role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
-    };
-
-    saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
-    return normalizedUser;
   },
 
   /**
@@ -138,9 +222,7 @@ export const authService = {
       ...claimedUser,
       role: claimedUser?.role ? claimedUser.role.toUpperCase() : 'STUDENT',
       requiresEmailVerification,
-      verificationMessage: requiresEmailVerification
-        ? 'Registration successful! A verification link has been sent to your registered institutional email address. Please check your inbox and spam folder and verify your email before signing in.'
-        : null,
+      verificationMessage: requiresEmailVerification ? REGISTRATION_SUCCESS_MESSAGE : null,
     };
 
     if (!normalizedUser.requiresEmailVerification) {
@@ -154,8 +236,8 @@ export const authService = {
    */
   resendConfirmation: async (email) => {
     const normalizedEmail = (email || '').trim().toLowerCase();
-    if (!normalizedEmail) {
-      throw new Error('Please enter your registered institutional email address.');
+    if (!isValidInstitutionalEmail(normalizedEmail)) {
+      throw new Error('Please enter a valid registered institutional email address.');
     }
     return await apiClient.post('/auth/resend-confirmation', { email: normalizedEmail });
   },
@@ -178,39 +260,61 @@ export const authService = {
    */
   restoreSession: async () => {
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
-      if (error || !session) {
-        clearAuthToken();
-        saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+      const activeSession = await authService.clearInvalidLocalAuthStateIfNeeded();
+      if (!activeSession?.access_token) {
         return null;
       }
 
-      setAuthToken(session.access_token);
+      setAuthToken(activeSession.access_token);
 
       let profile = null;
       try {
-        profile = await apiClient.get('/auth/profile');
+        profile = await apiClient.get('/auth/profile', {
+          headers: { Authorization: `Bearer ${activeSession.access_token}` },
+          skipAuthClear: true,
+        });
       } catch (apiErr) {
-        const { data: dbUser } = await supabase
-          .from('users')
-          .select('*')
-          .or(`auth_id.eq.${session.user.id},email.eq.${session.user.email}`)
-          .single();
-        if (dbUser) profile = dbUser;
+        if (apiErr?.status === 401) {
+          const { data: refreshData } = await supabase.auth.refreshSession().catch(() => ({ data: {} }));
+          if (refreshData?.session?.access_token) {
+            try {
+              setAuthToken(refreshData.session.access_token);
+              profile = await apiClient.get('/auth/profile', {
+                headers: { Authorization: `Bearer ${refreshData.session.access_token}` },
+                skipAuthClear: true,
+              });
+            } catch (retryErr) {
+              if (retryErr?.status === 401 || retryErr?.status === 403) {
+                await authService.clearStaleSession();
+              }
+              return null;
+            }
+          } else {
+            await authService.clearStaleSession();
+            return null;
+          }
+        } else if (apiErr?.status === 403) {
+          await authService.clearStaleSession();
+          return null;
+        } else {
+          // Do not clear a valid session on transient network/5xx outage
+          return authService.getCurrentUser();
+        }
       }
 
-      if (profile) {
-        const normalizedUser = {
-          ...profile,
-          role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
-        };
-        saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
-        return normalizedUser;
+      if (!profile || (profile.is_active === false && profile.approval_status !== 'Pending') || (profile.role || '').toUpperCase() === 'FACULTY') {
+        await authService.clearStaleSession();
+        return null;
       }
 
-      return getFromStorage(STORAGE_KEYS.CURRENT_USER, null);
+      const normalizedUser = {
+        ...profile,
+        role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
+      };
+      saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
+      return normalizedUser;
     } catch (err) {
-      return getFromStorage(STORAGE_KEYS.CURRENT_USER, null);
+      return null;
     }
   },
 

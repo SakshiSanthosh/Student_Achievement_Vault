@@ -30,10 +30,10 @@ export const PhotoUpload = ({
       return;
     }
 
-    // Convert to Data URL for instant live preview and in-memory persistence
+    // Convert to Data URL for instant live preview and pass raw File for backend upload
     const reader = new FileReader();
     reader.onload = () => {
-      onChange(reader.result);
+      onChange(reader.result, file);
     };
     reader.onerror = () => {
       setFileError('Failed to read image file. Please try again.');
@@ -67,7 +67,7 @@ export const PhotoUpload = ({
 
   const handleRemove = (e) => {
     e.stopPropagation();
-    onChange('');
+    onChange('', null);
     setFileError(null);
     if (inputRef.current) inputRef.current.value = '';
   };

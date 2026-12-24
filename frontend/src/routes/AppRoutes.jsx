@@ -16,6 +16,7 @@ import { SharedPosterPage } from '../pages/public/SharedPosterPage';
 // Student Pages
 import { StudentDashboard } from '../pages/student/StudentDashboard';
 import { AddAchievementPage } from '../pages/student/AddAchievementPage';
+import { AddParticipationPage } from '../pages/student/AddParticipationPage';
 import { MyAchievementsPage } from '../pages/student/MyAchievementsPage';
 import { StudentProfilePage } from '../pages/student/StudentProfilePage';
 
@@ -24,7 +25,6 @@ import { FacultyDashboard } from '../pages/faculty/FacultyDashboard';
 import { PendingVerificationsPage } from '../pages/faculty/PendingVerificationsPage';
 import { AllRecordsPage } from '../pages/faculty/AllRecordsPage';
 import { GeneratePosterPage } from '../pages/faculty/GeneratePosterPage';
-import { PosterStudioPage } from '../pages/faculty/PosterStudioPage';
 import { PosterTemplatesPage } from '../pages/faculty/PosterTemplatesPage';
 import { ReportsPage } from '../pages/faculty/ReportsPage';
 
@@ -48,7 +48,11 @@ export const AppRoutes = () => {
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/403" element={<ForbiddenPage />} />
       <Route path="/session-expired" element={<SessionExpiredPage />} />
-      <Route path="/share/poster/:posterId" element={<SharedPosterPage />} />
+
+      {/* Authenticated Poster View (own verified achievement poster for students; scoped access for staff) */}
+      <Route element={<RoleGuard allowedRoles={['STUDENT', 'COORDINATOR', 'HOD', 'ADMIN']} />}>
+        <Route path="/share/poster/:posterId" element={<SharedPosterPage />} />
+      </Route>
 
       {/* Student Protected Routes */}
       <Route element={<RoleGuard allowedRoles={['STUDENT']} />}>
@@ -57,13 +61,15 @@ export const AppRoutes = () => {
           <Route path="dashboard" element={<StudentDashboard />} />
           <Route path="add-achievement" element={<AddAchievementPage />} />
           <Route path="edit-achievement/:id" element={<AddAchievementPage />} />
+          <Route path="add-participation" element={<AddParticipationPage />} />
+          <Route path="edit-participation/:id" element={<AddParticipationPage />} />
           <Route path="my-achievements" element={<MyAchievementsPage />} />
           <Route path="profile" element={<StudentProfilePage />} />
         </Route>
       </Route>
 
-      {/* Faculty / Coordinator Protected Routes */}
-      <Route element={<RoleGuard allowedRoles={['FACULTY', 'COORDINATOR']} />}>
+      {/* Coordinator Protected Routes (Faculty role is strictly excluded) */}
+      <Route element={<RoleGuard allowedRoles={['COORDINATOR']} />}>
         <Route path="/faculty" element={<DashboardLayout />}>
           <Route index element={<Navigate to="/faculty/dashboard" replace />} />
           <Route path="dashboard" element={<FacultyDashboard />} />

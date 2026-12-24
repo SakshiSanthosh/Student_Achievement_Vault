@@ -1,0 +1,1296 @@
+{
+  "info": {
+    "_postman_id": "e4c81c74-9c4b-4b66-8d31-sav-api-collection-01",
+    "name": "SMVITM Student Achievement Vault (SAV) API",
+    "description": "Importable API test collection for Student Achievement Vault.\n\nNotes on live Supabase dependencies:\n- Sign-up confirmation email delivery and /auth/callback verification require live Supabase Auth email inbox clicks.\n- Set role tokens via the Login requests (which auto-save {{accessToken}}).\n- All Storage buckets (certificates, posters, profile-photos) are private; access goes through backend signed/stream URLs with strict RLS.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "01. Health & Public Lookups",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200 OK', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Service status is ok', function () { pm.expect(pm.response.json().status).to.eql('ok'); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "health"]
+            }
+          }
+        },
+        {
+          "name": "List Departments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/departments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "departments"]
+            }
+          }
+        },
+        {
+          "name": "List Categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Create Department (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dept_name\": \"Robotics & AI\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/departments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "departments"]
+            }
+          }
+        },
+        {
+          "name": "Update Department (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dept_name\": \"AI-DS\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/departments/{{deptId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "departments", "{{deptId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Authentication & Profile",
+      "item": [
+        {
+          "name": "Register Student (Case A Claim or Case B New Student)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Student Name\",\n  \"usn\": \"4MW24CS091\",\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\",\n  \"dept_id\": {{deptId}},\n  \"year_of_study\": 2,\n  \"photo_file_id\": \"sb:profile-photos/students/profile_demo.png\"\n}"
+            },
+            "description": "Supports Case A (existing unlinked institutional student claims record) and Case B (brand-new student without roster row creates an active Student profile). Both require live Supabase email verification before signing in; no administrator approval step is required.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Resend Confirmation Email",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{studentEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/resend-confirmation",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "resend-confirmation"]
+            }
+          }
+        },
+        {
+          "name": "Login as Student",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Login succeeded or blocked pending email verification', function () {",
+                  "  pm.expect([200, 403]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  var token = json.data && json.data.session && json.data.session.access_token;",
+                  "  if (token) pm.environment.set('accessToken', token);",
+                  "  if (json.data && json.data.user && json.data.user.user_id) pm.environment.set('studentUserId', json.data.user.user_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as Coordinator",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  var token = json.data && json.data.session && json.data.session.access_token;",
+                  "  if (token) pm.environment.set('accessToken', token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{coordinatorEmail}}\",\n  \"password\": \"{{coordinatorPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as HOD",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  var token = json.data && json.data.session && json.data.session.access_token;",
+                  "  if (token) pm.environment.set('accessToken', token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{hodEmail}}\",\n  \"password\": \"{{hodPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login as Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  var token = json.data && json.data.session && json.data.session.access_token;",
+                  "  if (token) pm.environment.set('accessToken', token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] Faculty Account Denied Login (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Faculty account denied application access', function () {",
+                  "  pm.expect([401, 403]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{facultyEmail}}\",\n  \"password\": \"{{facultyPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Get Authenticated Profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Profile retrieved', function () { pm.response.to.have.status(200); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/profile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "profile"]
+            }
+          }
+        },
+        {
+          "name": "Claim Pre-Provisioned Account",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usn\": \"4MW24AD055\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/claim",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "claim"]
+            }
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"old_password\": \"CurrentPass@123\",\n  \"new_password\": \"NewPass@123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/change-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "change-password"]
+            }
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{studentEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/forgot-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "forgot-password"]
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "logout"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Files & Storage Privacy",
+      "item": [
+        {
+          "name": "Upload Profile Photo (Authenticated)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  var d = pm.response.json().data;",
+                  "  if (d && d.file_id) pm.environment.set('fileId', d.file_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/photo",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "photo"]
+            }
+          }
+        },
+        {
+          "name": "Upload Certificate (Student)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  var d = pm.response.json().data;",
+                  "  if (d && d.file_id) pm.environment.set('fileId', d.file_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/certificate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "certificate"]
+            }
+          }
+        },
+        {
+          "name": "Upload Event Photo (Student)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/event-photo",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "event-photo"]
+            }
+          }
+        },
+        {
+          "name": "Get File Metadata",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/metadata/{{fileId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "metadata", "{{fileId}}"]
+            }
+          }
+        },
+        {
+          "name": "Stream Own Private File",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/stream/{{fileId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "stream", "{{fileId}}"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] Teammate Blocked From Streaming Owner Certificate (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Private certificate access denied for teammate', function () {",
+                  "  pm.expect([401, 403, 404]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/stream/{{teammatePrivateFileId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "stream", "{{teammatePrivateFileId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Achievements & Teams",
+      "item": [
+        {
+          "name": "List Achievements (Role-Scoped)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements"]
+            }
+          }
+        },
+        {
+          "name": "Submit Individual Prize Achievement",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Created 201', function () { pm.response.to.have.status(201); });",
+                  "var id = pm.response.json().data && pm.response.json().data.achievement_id;",
+                  "if (id) pm.environment.set('achievementId', id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Smart India Hackathon Winner\",\n  \"category\": \"Technical\",\n  \"level\": \"National\",\n  \"position\": \"1st Place\",\n  \"achievement_date\": \"2026-02-15\",\n  \"description\": \"Secured first place in hardware track.\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements"]
+            }
+          }
+        },
+        {
+          "name": "Submit Team Prize Achievement",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"National Robotics Challenge\",\n  \"category\": \"Technical\",\n  \"level\": \"National\",\n  \"position\": \"Winner\",\n  \"achievement_date\": \"2026-03-01\",\n  \"type\": \"Team\",\n  \"team_name\": \"SMVITM Bots\",\n  \"member_ids\": [{{studentUserId}}, {{teammateUserId}}],\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] Reject Non-Prize Participation Submission (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Non-prize participation rejected', function () { pm.response.to.have.status(400); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Cloud Workshop\",\n  \"category\": \"Technical\",\n  \"level\": \"College\",\n  \"position\": \"Participation\",\n  \"achievement_date\": \"2026-03-05\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements"]
+            }
+          }
+        },
+        {
+          "name": "Get Achievement By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements/{{achievementId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements", "{{achievementId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Pending Achievement",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Smart India Hackathon Grand Finale Winner\",\n  \"position\": \"Winner\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements/{{achievementId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements", "{{achievementId}}"]
+            }
+          }
+        },
+        {
+          "name": "Resubmit Rejected Achievement",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Corrected Hackathon Winner\",\n  \"position\": \"1st Place\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/achievements/{{rejectedAchievementId}}/resubmit",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "achievements", "{{rejectedAchievementId}}", "resubmit"]
+            }
+          }
+        },
+        {
+          "name": "Create Team",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var d = pm.response.json().data;",
+                  "if (d && d.team && d.team.team_id) pm.environment.set('teamId', d.team.team_id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"team_name\": \"SMVITM Innovators\",\n  \"member_ids\": [{{teammateUserId}}]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/teams",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "teams"]
+            }
+          }
+        },
+        {
+          "name": "Get My Teams",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/teams/my",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "teams", "my"]
+            }
+          }
+        },
+        {
+          "name": "Get Team Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/teams/{{teamId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "teams", "{{teamId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Verification (Coordinator / Admin)",
+      "item": [
+        {
+          "name": "Get Pending Queue (Assigned Categories)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/pending",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "pending"]
+            }
+          }
+        },
+        {
+          "name": "Verify Achievement",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"Verified\",\n  \"remarks\": \"Certificate verified against organizer records.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/{{achievementId}}/decide",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "{{achievementId}}", "decide"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] Reject Achievement Without Remarks (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Mandatory rejection remarks enforced', function () { pm.response.to.have.status(400); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"Rejected\",\n  \"remarks\": \"\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/{{rejectedAchievementId}}/decide",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "{{rejectedAchievementId}}", "decide"]
+            }
+          }
+        },
+        {
+          "name": "Reject Achievement With Remarks",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"Rejected\",\n  \"remarks\": \"Please upload the signed final winner certificate.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/{{rejectedAchievementId}}/decide",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "{{rejectedAchievementId}}", "decide"]
+            }
+          }
+        },
+        {
+          "name": "Get Verification History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/{{achievementId}}/history",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "{{achievementId}}", "history"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] HOD Denied Verification Decision (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HOD read-only denied verification decision', function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"Verified\",\n  \"remarks\": \"Unauthorized HOD decision\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/verification/{{achievementId}}/decide",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "verification", "{{achievementId}}", "decide"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Posters & Sharing (Strict Auth)",
+      "item": [
+        {
+          "name": "List Poster Templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/templates",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "templates"]
+            }
+          }
+        },
+        {
+          "name": "Create Poster Template",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"template_name\": \"SMVITM Gold Crest\",\n  \"category\": \"Technical\",\n  \"theme\": { \"primaryColor\": \"#8B1A3A\", \"accentColor\": \"#D4AF37\" },\n  \"layout_config\": { \"photoShape\": \"circle\" },\n  \"is_active\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/templates",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "templates"]
+            }
+          }
+        },
+        {
+          "name": "Update Poster Template",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"template_name\": \"SMVITM Gold Crest Updated\",\n  \"category\": \"Technical\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/templates/{{templateId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "templates", "{{templateId}}"]
+            }
+          }
+        },
+        {
+          "name": "Toggle Poster Template Status",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/templates/{{templateId}}/toggle",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "templates", "{{templateId}}", "toggle"]
+            }
+          }
+        },
+        {
+          "name": "Delete Poster Template",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/templates/{{templateId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "templates", "{{templateId}}"]
+            }
+          }
+        },
+        {
+          "name": "List Scoped Posters",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters"]
+            }
+          }
+        },
+        {
+          "name": "Create Poster (Verified Achievement)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var d = pm.response.json().data;",
+                  "if (d && d.poster_id) pm.environment.set('posterId', d.poster_id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"achievement_id\": {{achievementId}},\n  \"template_id\": {{templateId}},\n  \"edit_data\": {\n    \"title\": \"Smart India Hackathon Winner\",\n    \"studentName\": \"Student Name\",\n    \"position\": \"1st Place\",\n    \"level\": \"National\"\n  },\n  \"is_published\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters"]
+            }
+          }
+        },
+        {
+          "name": "Upload Poster Image",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/files/poster/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "files", "poster", "{{posterId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Poster (Edit Multi-Achievement Link)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"achievement_id\": {{achievementId}},\n  \"achievement_ids\": [{{achievementId}}, {{secondAchievementId}}],\n  \"template_id\": {{templateId}},\n  \"edit_data\": { \"title\": \"Combined Achievement Celebration\" }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "{{posterId}}"]
+            }
+          }
+        },
+        {
+          "name": "Get Poster By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "{{posterId}}"]
+            }
+          }
+        },
+        {
+          "name": "Publish Poster",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_published\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/{{posterId}}/publish",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "{{posterId}}", "publish"]
+            }
+          }
+        },
+        {
+          "name": "Email Poster Announcement",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": [\"{{studentEmail}}\"],\n  \"subject\": \"Congratulations on your verified SMVITM achievement!\",\n  \"message\": \"Your institutional achievement poster is ready.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/{{posterId}}/email",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "{{posterId}}", "email"]
+            }
+          }
+        },
+        {
+          "name": "View Poster (Authenticated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/public/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "public", "{{posterId}}"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] Anonymous Poster Access Blocked (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Anonymous access strictly rejected', function () { pm.response.to.have.status(401); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/public/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "public", "{{posterId}}"]
+            }
+          }
+        },
+        {
+          "name": "[Negative] HOD Denied Creating Poster (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HOD read-only denied poster creation', function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"achievement_id\": {{achievementId}},\n  \"template_id\": {{templateId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters"]
+            }
+          }
+        },
+        {
+          "name": "Delete Poster (Coordinator / Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/posters/{{posterId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "posters", "{{posterId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Reports & Role Analytics",
+      "item": [
+        {
+          "name": "Dashboard Metrics (Role-Scoped)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/dashboard",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "Log Report Export (Staff)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"format\": \"PDF\",\n  \"report_type\": \"PDF_EXPORT\",\n  \"filters_used\": { \"status\": \"Verified\" }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/log",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "log"]
+            }
+          }
+        },
+        {
+          "name": "Get Report Logs (Staff)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/logs",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "logs"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "08. Admin User & Coordinator Provisioning",
+      "item": [
+        {
+          "name": "List Users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users"]
+            }
+          }
+        },
+        {
+          "name": "Create User (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"New Coordinator\",\n  \"email\": \"coord@sode-edu.in\",\n  \"usn_or_emp_id\": \"EMP-102\",\n  \"role\": \"Coordinator\",\n  \"dept_id\": {{deptId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users"]
+            }
+          }
+        },
+        {
+          "name": "Get User By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{studentUserId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "{{studentUserId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update User Profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Name\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{studentUserId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "{{studentUserId}}"]
+            }
+          }
+        },
+        {
+          "name": "Reset User Password (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"new_password\": \"NewTempPass@123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{studentUserId}}/reset-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "{{studentUserId}}", "reset-password"]
+            }
+          }
+        },
+        {
+          "name": "List Eligible Coordinators (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/coordinator/eligible-users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "coordinator", "eligible-users"]
+            }
+          }
+        },
+        {
+          "name": "List Coordinator Assignments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/coordinator/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "coordinator", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Assign Coordinator to Category (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category_id\": {{categoryId}},\n  \"coordinator_id\": {{coordinatorUserId}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/coordinator/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "coordinator", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Remove Coordinator Category Assignment (Admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/coordinator/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "coordinator", "categories", "{{categoryId}}"]
+            }
+          }
+        },
+        {
+          "name": "Toggle User Active Status (Admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{studentUserId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "users", "{{studentUserId}}", "status"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

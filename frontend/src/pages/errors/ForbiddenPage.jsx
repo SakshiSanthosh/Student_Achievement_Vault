@@ -8,10 +8,10 @@ export const ForbiddenPage = ({ requiredRoles = [], currentRole = '' }) => {
   const navigateToHome = () => {
     const normalized = (currentRole || '').toUpperCase();
     if (normalized === 'STUDENT') navigate('/student/dashboard');
-    else if (normalized === 'FACULTY' || normalized === 'COORDINATOR') navigate('/faculty/dashboard');
+    else if (normalized === 'COORDINATOR') navigate('/faculty/dashboard');
     else if (normalized === 'HOD') navigate('/hod/dashboard');
     else if (normalized === 'ADMIN') navigate('/admin/dashboard');
-    else navigate('/');
+    else navigate('/login');
   };
 
   return (
@@ -32,11 +32,11 @@ export const ForbiddenPage = ({ requiredRoles = [], currentRole = '' }) => {
         <p className="text-sm text-slate-600 leading-relaxed mb-6">
           You are currently logged in with the{' '}
           <strong className="text-maroon-700 font-bold">
-            {currentRole === 'FACULTY' ? 'COORDINATOR' : (currentRole || 'CURRENT')}
+            {currentRole === 'FACULTY' ? 'FACULTY (No Application Access)' : (currentRole || 'CURRENT')}
           </strong>{' '}
           role. This section is exclusively restricted to{' '}
           <span className="font-semibold text-slate-800">
-            {requiredRoles.map((r) => (r === 'FACULTY' ? 'Coordinator' : r)).join(' or ')}
+            {requiredRoles.join(' or ')}
           </span>.
         </p>
 

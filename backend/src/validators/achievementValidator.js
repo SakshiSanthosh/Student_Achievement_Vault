@@ -48,6 +48,13 @@ function validateCreateAchievement(body) {
 
   if (!body.position || typeof body.position !== 'string' || body.position.trim().length === 0) {
     errors.push('Position/Prize is required (e.g., 1st Place, Winner, Runner Up).');
+  } else {
+    const posText = body.position.trim().toLowerCase();
+    const hasPrizeKeyword = /\b(1st|2nd|3rd|first|second|third|winner|runner|rank|prize|place|gold|silver|bronze|medal|award|champion|finalist|merit|distinction|honorable)\b/i.test(posText);
+    const isNonPrizeTerm = /\b(participation|participated|internship|intern|workshop|course|attended|attendance|completion)\b/i.test(posText);
+    if (isNonPrizeTerm && !hasPrizeKeyword) {
+      errors.push('Only prize or award achievements may be submitted (participation, internships, workshops, and courses are not eligible).');
+    }
   }
 
   if (!body.achievement_date || isNaN(Date.parse(body.achievement_date))) {

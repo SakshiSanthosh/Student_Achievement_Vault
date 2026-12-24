@@ -25,15 +25,59 @@ const userService = {
     return await Promise.all(list.map(attachPhotoUrl));
   },
 
-  async getUserById(userId) {
+  async getUserById(userId, actorUser = null) {
     const user = await db.getUserById(userId);
-    if (!user) throw new Error(`User with ID ${userId} not found.`);
+    if (!user) {
+      throw Object.assign(new Error(`User with ID ${userId} not found.`), { statusCode: 404 });
+    }
+
+    const actorRole = actorUser ? normalizeRole(actorUser.role) : null;
+    if (actorUser && actorRole !== ROLES.ADMIN && actorRole !== ROLES.COORDINATOR) {
+      if (actorRole === ROLES.FACULTY) {
+        throw Object.assign(
+          new Error('Access denied: Faculty accounts do not have application access.'),
+          { statusCode: 403 }
+        );
+      } else if (actorRole === ROLES.STUDENT) {
+        const isSelf = Number(actorUser.user_id) === Number(user.user_id);
+        const isActivePeerStudent = user.role === ROLES.STUDENT && user.is_active === true;
+        if (!isSelf && !isActivePeerStudent) {
+          throw Object.assign(
+            new Error('Access denied: Students may only view active student profiles.'),
+            { statusCode: 403 }
+          );
+        }
+      } else if (actorRole === ROLES.HOD) {
+        if (!actorUser.dept_id) {
+          throw Object.assign(
+            new Error(`Access denied: ${actorUser.role} account has no assigned department.`),
+            { statusCode: 403 }
+          );
+        }
+        const isSelf = Number(actorUser.user_id) === Number(user.user_id);
+        if (!isSelf && Number(user.dept_id) !== Number(actorUser.dept_id)) {
+          throw Object.assign(
+            new Error('Access denied: You can only view users within your department.'),
+            { statusCode: 403 }
+          );
+        }
+      } else {
+        throw Object.assign(
+          new Error('Access denied: Unauthorized role.'),
+          { statusCode: 403 }
+        );
+      }
+    }
+
     return await attachPhotoUrl(user);
   },
 
   async createUser(userData, actorUser) {
     if (actorUser.role !== ROLES.ADMIN) {
-      throw new Error('Unauthorized: Only administrators can provision user accounts.');
+      throw Object.assign(
+        new Error('Unauthorized: Only administrators can provision user accounts.'),
+        { statusCode: 403 }
+      );
     }
 
     const normalizedRole = normalizeRole(userData.role) || ROLES.STUDENT;
@@ -97,11 +141,16 @@ const userService = {
 
   async toggleUserStatus(userId, actorUser) {
     if (actorUser.role !== ROLES.ADMIN) {
-      throw new Error('Unauthorized: Only administrators can toggle account activation status.');
+      throw Object.assign(
+        new Error('Unauthorized: Only administrators can toggle account activation status.'),
+        { statusCode: 403 }
+      );
     }
 
     const targetUser = await db.getUserById(userId);
-    if (!targetUser) throw new Error('User not found.');
+    if (!targetUser) {
+      throw Object.assign(new Error('User not found.'), { statusCode: 404 });
+    }
 
     const newStatus = !targetUser.is_active;
     return await db.updateUser(userId, { is_active: newStatus });

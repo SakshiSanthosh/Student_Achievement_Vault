@@ -29,6 +29,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.data = data;
+    this.code = (typeof data === 'object' && (data?.code || data?.error?.code)) || null;
   }
 }
 
@@ -76,6 +77,10 @@ async function request(endpoint, options = {}) {
       const errorMsg = (typeof data === 'object' && data?.error)
         ? (typeof data.error === 'string' ? data.error : (data.error.message || 'Request failed'))
         : (typeof data === 'object' && data?.message ? data.message : `HTTP ${res.status}: ${res.statusText}`);
+
+      if (res.status === 401 && !options.skipAuthClear && /invalid or expired session token/i.test(errorMsg)) {
+        clearAuthToken();
+      }
 
       throw new ApiError(errorMsg, res.status, data);
     }

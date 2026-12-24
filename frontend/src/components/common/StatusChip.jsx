@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, CheckCircle, XCircle } from 'lucide-react';
+import { Clock, CheckCircle, XCircle, FileCheck2 } from 'lucide-react';
 
 export const StatusChip = ({ status, size = 'md', showIcon = true }) => {
   const normalized = status ? status.toLowerCase() : 'pending';
@@ -30,6 +30,15 @@ export const StatusChip = ({ status, size = 'md', showIcon = true }) => {
       dot: 'bg-rose-500',
       icon: XCircle,
       label: 'Rejected',
+    };
+  } else if (normalized === 'recorded' || normalized === 'participation') {
+    config = {
+      bg: 'bg-sky-50',
+      text: 'text-sky-800',
+      border: 'border-sky-200',
+      dot: 'bg-sky-500',
+      icon: FileCheck2,
+      label: 'Participation',
     };
   }
 

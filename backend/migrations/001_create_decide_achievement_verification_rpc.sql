@@ -2,17 +2,20 @@
 -- Migration 001: Create Atomic decide_achievement_verification Stored Procedure
 -- Student Achievement Vault (SAV), SMVITM Bantakal
 -- Target: Supabase PostgreSQL (public schema)
+-- Dependency Order: 001 -> 004 -> 003 (002 is independent)
 -- =============================================================================
 
--- Drop legacy 3-argument signature to avoid overload ambiguity
+-- Safely drop any prior signature variants so there is no ambiguous overload
 DROP FUNCTION IF EXISTS public.decide_achievement_verification(BIGINT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT);
+DROP FUNCTION IF EXISTS public.decide_achievement_verification(INTEGER, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.decide_achievement_verification(INTEGER, TEXT, TEXT, INTEGER);
 
--- Ensure search_path is secure and function signature supports trusted service-role attribution
 CREATE OR REPLACE FUNCTION public.decide_achievement_verification(
-    p_achievement_id BIGINT,
+    p_achievement_id INTEGER,
     p_decision TEXT,
     p_remarks TEXT DEFAULT NULL,
-    p_reviewer_user_id BIGINT DEFAULT NULL
+    p_reviewer_user_id INTEGER DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -21,12 +24,12 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_calling_auth_id UUID;
-    v_reviewer_user_id BIGINT;
+    v_jwt_role TEXT;
+    v_reviewer_user_id INTEGER;
     v_reviewer_role TEXT;
     v_reviewer_is_active BOOLEAN;
     v_current_status TEXT;
-    v_achievement_cat_id INT;
-    v_assigned_cat_id INT;
+    v_achievement_cat_id INTEGER;
     v_sanitized_decision TEXT;
     v_sanitized_remarks TEXT;
     v_now TIMESTAMPTZ := clock_timestamp();
@@ -52,10 +55,15 @@ BEGIN
     END IF;
 
     -- 3. Authenticate Caller Identity
+    -- NEVER rely on current_user inside SECURITY DEFINER (it resolves to the function owner).
     v_calling_auth_id := auth.uid();
+    v_jwt_role := COALESCE(
+        NULLIF(current_setting('request.jwt.claim.role', true), ''),
+        NULLIF((NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role'), '')
+    );
 
     IF v_calling_auth_id IS NOT NULL THEN
-        -- Always resolve from authenticated Supabase JWT (ignore p_reviewer_user_id completely)
+        -- Always derive reviewer from public.users.auth_id; ignore p_reviewer_user_id completely
         SELECT user_id, role, is_active
         INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
         FROM public.users
@@ -70,41 +78,39 @@ BEGIN
             RAISE EXCEPTION 'Access denied: Your institutional account has been deactivated.'
                 USING ERRCODE = '42501'; -- insufficient_privilege
         END IF;
-    ELSE
-        -- Trusted backend service-role execution (no auth.uid())
-        IF current_user IN ('postgres', 'service_role') OR current_setting('request.jwt.claim.role', true) = 'service_role' THEN
-            IF p_reviewer_user_id IS NOT NULL THEN
-                SELECT user_id, role, is_active
-                INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
-                FROM public.users
-                WHERE user_id = p_reviewer_user_id;
+    ELSIF v_jwt_role = 'service_role' THEN
+        -- Trusted backend service-role execution where JWT claim strictly proves service_role
+        IF p_reviewer_user_id IS NOT NULL THEN
+            SELECT user_id, role, is_active
+            INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
+            FROM public.users
+            WHERE user_id = p_reviewer_user_id;
 
-                IF v_reviewer_user_id IS NULL THEN
-                    RAISE EXCEPTION 'Access denied: Reviewer profile ID % was not found in public.users.', p_reviewer_user_id
-                        USING ERRCODE = '28000';
-                END IF;
+            IF v_reviewer_user_id IS NULL THEN
+                RAISE EXCEPTION 'Access denied: Reviewer profile ID % was not found in public.users.', p_reviewer_user_id
+                    USING ERRCODE = '28000';
+            END IF;
 
-                IF NOT v_reviewer_is_active THEN
-                    RAISE EXCEPTION 'Access denied: Reviewer account % has been deactivated.', p_reviewer_user_id
-                        USING ERRCODE = '42501';
-                END IF;
-            ELSE
-                SELECT user_id, role, is_active
-                INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
-                FROM public.users
-                WHERE role = 'Admin' AND is_active = true
-                ORDER BY user_id ASC
-                LIMIT 1;
-
-                IF v_reviewer_user_id IS NULL THEN
-                    RAISE EXCEPTION 'Configuration required: Pass p_reviewer_user_id or configure an active Admin user in public.users.'
-                        USING ERRCODE = '42501';
-                END IF;
+            IF NOT v_reviewer_is_active THEN
+                RAISE EXCEPTION 'Access denied: Reviewer account % has been deactivated.', p_reviewer_user_id
+                    USING ERRCODE = '42501';
             END IF;
         ELSE
-            RAISE EXCEPTION 'Authentication required: Missing valid session token or service role authorization.'
-                USING ERRCODE = '28000';
+            SELECT user_id, role, is_active
+            INTO v_reviewer_user_id, v_reviewer_role, v_reviewer_is_active
+            FROM public.users
+            WHERE role = 'Admin' AND is_active = true
+            ORDER BY user_id ASC
+            LIMIT 1;
+
+            IF v_reviewer_user_id IS NULL THEN
+                RAISE EXCEPTION 'Configuration required: Pass p_reviewer_user_id or provision an active Admin user in public.users.'
+                    USING ERRCODE = '42501';
+            END IF;
         END IF;
+    ELSE
+        RAISE EXCEPTION 'Authentication required: Missing valid user session or service_role JWT claim.'
+            USING ERRCODE = '28000';
     END IF;
 
     -- 4. Authorize Role Permissions
@@ -130,24 +136,28 @@ BEGIN
     IF v_current_status <> 'Pending' THEN
         RAISE EXCEPTION 'Cannot record decision: Achievement % is already "%". Only "Pending" records can be evaluated.',
             p_achievement_id, v_current_status
-            USING ERRCODE = '25006'; -- read_only_sql_transaction / conflict
+            USING ERRCODE = '25006'; -- conflict / already evaluated
     END IF;
 
-    -- 7. Enforce Coordinator Category Assignment Scoping
+    -- 7. Enforce Coordinator Category Assignment Scoping (supports multiple category assignments)
     IF v_reviewer_role = 'Coordinator' THEN
-        SELECT category_id
-        INTO v_assigned_cat_id
-        FROM public.coordinator_category_assignments
-        WHERE coordinator_id = v_reviewer_user_id;
-
-        IF v_assigned_cat_id IS NULL THEN
+        IF NOT EXISTS (
+            SELECT 1
+            FROM public.coordinator_category_assignments cca
+            WHERE cca.coordinator_id = v_reviewer_user_id
+        ) THEN
             RAISE EXCEPTION 'Access denied: No achievement category is currently assigned to you. Contact an Administrator.'
                 USING ERRCODE = '42501';
         END IF;
 
-        IF v_assigned_cat_id <> v_achievement_cat_id THEN
-            RAISE EXCEPTION 'Access denied: You are assigned to category % but this achievement belongs to category %.',
-                v_assigned_cat_id, v_achievement_cat_id
+        IF NOT EXISTS (
+            SELECT 1
+            FROM public.coordinator_category_assignments cca
+            WHERE cca.coordinator_id = v_reviewer_user_id
+              AND cca.category_id = v_achievement_cat_id
+        ) THEN
+            RAISE EXCEPTION 'Access denied: You are not assigned to category % for this achievement.',
+                v_achievement_cat_id
                 USING ERRCODE = '42501';
         END IF;
     END IF;
@@ -187,11 +197,11 @@ END;
 $$;
 
 -- Revoke default public execution rights
-REVOKE ALL ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.decide_achievement_verification(INTEGER, TEXT, TEXT, INTEGER) FROM PUBLIC;
 
 -- Grant execution explicitly to authenticated clients and backend service role
-GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(INTEGER, TEXT, TEXT, INTEGER) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.decide_achievement_verification(INTEGER, TEXT, TEXT, INTEGER) TO service_role;
 
-COMMENT ON FUNCTION public.decide_achievement_verification(BIGINT, TEXT, TEXT, BIGINT) IS
-'Atomic, row-locked achievement verification decision enforcing JWT identity or trusted service-role reviewer attribution, roles, and category scope.';
+COMMENT ON FUNCTION public.decide_achievement_verification(INTEGER, TEXT, TEXT, INTEGER) IS
+'Atomic, row-locked achievement verification decision using JWT identity or verified service_role claim, INTEGER IDs, and multi-category Coordinator scoping.';

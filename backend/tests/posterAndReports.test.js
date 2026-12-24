@@ -22,7 +22,8 @@ describe('Poster Management & Scoped Reporting Workflows', () => {
         template_id: 2,
       });
 
-      const poster = await posterService.getPosterById(10);
+      const adminUser = { user_id: 1, role: ROLES.ADMIN };
+      const poster = await posterService.getPosterById(10, adminUser);
       expect(poster.poster_id).toBe(10);
       expect(db.getPosterById).toHaveBeenCalledWith(10);
     });
@@ -30,7 +31,8 @@ describe('Poster Management & Scoped Reporting Workflows', () => {
     test('getPosterById throws 404 if poster not found', async () => {
       db.getPosterById.mockResolvedValue(null);
 
-      await expect(posterService.getPosterById(999)).rejects.toMatchObject({
+      const adminUser = { user_id: 1, role: ROLES.ADMIN };
+      await expect(posterService.getPosterById(999, adminUser)).rejects.toMatchObject({
         message: expect.stringContaining('Poster with ID 999 not found'),
         statusCode: 404,
       });
@@ -63,8 +65,10 @@ describe('Poster Management & Scoped Reporting Workflows', () => {
     });
 
     test('blocks poster generation if linked achievement is not VERIFIED', async () => {
+      db.getCoordinatorCategory.mockResolvedValue({ coordinator_id: 3, category_id: 1 });
       db.getAchievementById.mockResolvedValue({
         achievement_id: 42,
+        category_id: 1,
         status: STATUS.PENDING,
       });
 
@@ -79,8 +83,10 @@ describe('Poster Management & Scoped Reporting Workflows', () => {
     });
 
     test('links multiple verified achievements when achievement_ids array is provided', async () => {
+      db.getCoordinatorCategory.mockResolvedValue({ coordinator_id: 3, category_id: 1 });
       db.getAchievementById.mockImplementation(async (id) => ({
         achievement_id: id,
+        category_id: 1,
         status: STATUS.VERIFIED,
       }));
       db.createPoster.mockResolvedValue({

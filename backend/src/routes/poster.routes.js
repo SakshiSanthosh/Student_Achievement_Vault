@@ -9,14 +9,15 @@ const { ROLES } = require('../constants/roles');
 
 const coordinators = [ROLES.COORDINATOR, ROLES.ADMIN];
 
-// GET /api/v1/posters/public/:id — Unauthenticated public viewing of published posters
-router.get('/public/:id', ctrl.getPublicPosterById);
-
-// All subsequent routes require authentication + active user
+// All poster routes strictly require authentication + active user
+// (Public / anonymous access to posters is disabled)
 router.use(authenticate, requireActiveUser());
 
+// GET /api/v1/posters/public/:id — Authenticated alias (enforces strict owner/role access)
+router.get('/public/:id', ctrl.getPublicPosterById);
+
 // GET  /api/v1/posters/templates
-router.get('/templates', ctrl.getTemplates);
+router.get('/templates', requireRole(coordinators), ctrl.getTemplates);
 
 // POST /api/v1/posters/templates
 router.post('/templates', requireRole(coordinators), ctrl.createTemplate);

@@ -18,6 +18,25 @@ const coordinatorService = {
   },
 
   /**
+   * Returns all category assignments for a single coordinator (multi-category support).
+   */
+  async getMyAssignedCategories(coordinatorId) {
+    const rows = db.getCoordinatorCategoriesForUser
+      ? await db.getCoordinatorCategoriesForUser(coordinatorId)
+      : [];
+    let list = Array.isArray(rows) ? rows : [];
+    if (list.length === 0 && db.getCoordinatorCategory) {
+      const single = await db.getCoordinatorCategory(coordinatorId);
+      list = single ? [single] : [];
+    }
+
+    return list.map((a) => ({
+      ...a,
+      category_name: resolveCategoryName(a.category_id),
+    }));
+  },
+
+  /**
    * Returns all 5 categories with their coordinator assignment status (Admin use).
    * Categories: Technical (1), Sports (2), Cultural (3), Academic (4), Other (5)
    */

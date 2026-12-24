@@ -5,6 +5,7 @@ import { achievementService } from '../../services/achievementService';
 import { reportService } from '../../services/reportService';
 import { userService } from '../../services/userService';
 import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
+import { filterHodDepartmentAchievements } from '../../utils/authSessionHelpers';
 import { StatusChip } from '../../components/common/StatusChip';
 import { DataTable } from '../../components/tables/DataTable';
 import {
@@ -30,7 +31,8 @@ export const ReportsPage = () => {
   const [departments, setDepartments] = useState([]);
   const [categories, setCategories] = useState([]);
 
-  const isHod = (user?.role || '').toUpperCase() === 'HOD';
+  const userRoleUpper = (user?.role || '').toUpperCase();
+  const isHod = userRoleUpper === 'HOD';
   const hodDeptName = useMemo(() => {
     if (!isHod) return '';
     const found = departments.find((d) => Number(d.dept_id) === Number(user?.dept_id));
@@ -89,7 +91,8 @@ export const ReportsPage = () => {
 
   // Filtered dataset for report
   const filteredData = useMemo(() => {
-    return achievements.filter((a) => {
+    const base = filterHodDepartmentAchievements(achievements, user, departments);
+    return base.filter((a) => {
       const matchCat = category === 'All' || a.category === category;
       const matchDept = department === 'All' || a.student_dept === department;
       const matchLevel = level === 'All' || a.level === level;
@@ -117,14 +120,14 @@ export const ReportsPage = () => {
 
       return matchCat && matchDept && matchLevel && matchStatus && matchYear && matchType && matchName && matchUsn;
     });
-  }, [achievements, category, department, level, status, year, type, studentName, usn]);
+  }, [achievements, user, departments, category, department, level, status, year, type, studentName, usn]);
 
   const displayedLogs = useMemo(() => {
-    if (user?.role === 'HOD') {
-      return reportLogs.filter((log) => log.generated_by === user?.user_id);
+    if (userRoleUpper !== 'ADMIN') {
+      return reportLogs.filter((log) => Number(log.generated_by) === Number(user?.user_id));
     }
     return reportLogs;
-  }, [reportLogs, user]);
+  }, [reportLogs, user, userRoleUpper]);
 
   const hasActiveFilters = Boolean(
     department !== 'All' ||
@@ -139,7 +142,7 @@ export const ReportsPage = () => {
 
   const handleClearAllFilters = () => {
     setCategory('All');
-    setDepartment('All');
+    setDepartment(isHod && hodDeptName ? hodDeptName : 'All');
     setLevel('All');
     setStatus('All');
     setYear('All');
@@ -158,10 +161,15 @@ export const ReportsPage = () => {
     const reportTitle = `SMVITM - Student Achievement Report (${deptDisplay})`;
     const filename = `SMVITM_Student_Achievement_Report_${category}_${status}`;
 
-    if (format === 'Excel') {
-      exportToExcel(filteredData, filename, deptDisplay);
-    } else {
-      exportToPdf(filteredData, filename, reportTitle, deptDisplay);
+    try {
+      if (format === 'Excel') {
+        exportToExcel(filteredData, filename, deptDisplay);
+      } else {
+        exportToPdf(filteredData, filename, reportTitle, deptDisplay);
+      }
+    } catch (exportErr) {
+      toastError(exportErr?.message || `Failed to export ${format} report.`);
+      return;
     }
 
     try {
@@ -328,7 +336,7 @@ export const ReportsPage = () => {
             </div>
             <select
               value={department}
-              disabled={isHod && Boolean(hodDeptName)}
+              disabled={isHod}
               onChange={(e) => setDepartment(e.target.value)}
               className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden disabled:opacity-75 disabled:cursor-not-allowed"
             >

@@ -1,46 +1,66 @@
 const db = require('../integrations/supabase/db');
-const { ROLES } = require('../constants/roles');
-const { CATEGORIES } = require('../constants/categories');
+const { ROLES, normalizeRole } = require('../constants/roles');
+const { CATEGORIES, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { STATUS } = require('../constants/status');
 
 const reportService = {
   async getDashboardMetrics(user, filters = {}) {
     const queryFilters = {};
+    const userRole = normalizeRole(user?.role);
 
     // Role-based scoping (strip untrusted query overrides per role)
-    if (user.role === ROLES.STUDENT) {
+    if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    } else if (userRole === ROLES.STUDENT) {
       queryFilters.student_id = user.user_id;
-    } else if (user.role === ROLES.HOD || user.role === ROLES.FACULTY) {
+    } else if (userRole === ROLES.HOD) {
       if (!user.dept_id) {
         throw Object.assign(
           new Error(`Access denied: ${user.role} account has no assigned department.`),
           { statusCode: 403 }
         );
       }
-      queryFilters.dept_id = user.dept_id;
+      queryFilters.dept_id = Number(user.dept_id);
       if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
       if (filters.status) queryFilters.status = filters.status;
-    } else if (user.role === ROLES.COORDINATOR) {
-      const assignment = db.getCoordinatorCategory
-        ? await db.getCoordinatorCategory(user.user_id)
-        : null;
-      if (!assignment) {
+    } else if (userRole === ROLES.COORDINATOR) {
+      const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
+      if (assignedCatIds.length === 0) {
         throw Object.assign(
           new Error('Access denied: Coordinator has no assigned category.'),
           { statusCode: 403 }
         );
       }
-      queryFilters.category_id = assignment.category_id;
+      if (assignedCatIds.length === 1) {
+        queryFilters.category_id = assignedCatIds[0];
+      } else {
+        queryFilters.category_ids = assignedCatIds;
+      }
       if (filters.status) queryFilters.status = filters.status;
-    } else {
+    } else if (userRole === ROLES.ADMIN) {
       // Admin may apply optional query filters across institution
       if (filters.dept_id) queryFilters.dept_id = Number(filters.dept_id);
       if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
       if (filters.status) queryFilters.status = filters.status;
       if (filters.student_id) queryFilters.student_id = Number(filters.student_id);
+    } else {
+      throw Object.assign(
+        new Error('Access denied: Unrecognized or unauthorized role.'),
+        { statusCode: 403 }
+      );
     }
 
-    const achievements = await db.getAchievements(queryFilters);
+    let achievements = await db.getAchievements(queryFilters);
+    if (userRole === ROLES.HOD && Array.isArray(achievements)) {
+      const targetDeptId = Number(user.dept_id);
+      achievements = achievements.filter((a) => {
+        const ownerDeptId = a.dept_id ?? a.student_dept_id;
+        return ownerDeptId == null || Number(ownerDeptId) === targetDeptId;
+      });
+    }
 
     const metrics = {
       total: achievements.length,
@@ -77,18 +97,19 @@ const reportService = {
   },
 
   async getReportLogs(user) {
-    if (user.role === ROLES.STUDENT) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole === ROLES.STUDENT || userRole === ROLES.FACULTY || (userRole !== ROLES.HOD && userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN)) {
       throw Object.assign(
-        new Error('Unauthorized: Students do not have access to institutional report logs.'),
+        new Error('Unauthorized: You do not have access to institutional report logs.'),
         { statusCode: 403 }
       );
     }
 
     const logs = await db.getReportLogs();
 
-    // HOD sees only their department's / own generated reports
-    if (user.role === ROLES.HOD) {
-      return logs.filter(log => log.generated_by === user.user_id);
+    // Non-admin staff see only their own exported report logs
+    if (userRole === ROLES.HOD || userRole === ROLES.COORDINATOR) {
+      return logs.filter(log => Number(log.generated_by) === Number(user.user_id));
     }
 
     return logs;

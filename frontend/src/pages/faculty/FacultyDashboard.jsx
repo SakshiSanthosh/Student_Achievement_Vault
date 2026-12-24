@@ -17,6 +17,7 @@ import { achievementService } from '../../services/achievementService';
 import { posterService } from '../../services/posterService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../context/AuthContext';
+import { filterHodDepartmentAchievements } from '../../utils/authSessionHelpers';
 import { StatCard } from '../../components/common/StatCard';
 import {
   CheckSquare,
@@ -34,8 +35,10 @@ import {
 const COLORS = ['#8B1A3A', '#D4AF37', '#0B2545', '#166534', '#78350F', '#6B21A8'];
 
 export const FacultyDashboard = () => {
-  const { role } = useAuth();
-  const isHod = (role || '').toUpperCase() === 'HOD';
+  const { role, user } = useAuth();
+  const normalizedRole = (role || '').toUpperCase();
+  const isHod = normalizedRole === 'HOD';
+  const isCoordinator = normalizedRole === 'COORDINATOR';
   const navigate = useNavigate();
   const [achievements, setAchievements] = useState([]);
   const [posters, setPosters] = useState([]);
@@ -62,39 +65,41 @@ export const FacultyDashboard = () => {
     return () => window.removeEventListener('vault_storage_update', loadData);
   }, []);
 
-  const pending = achievements.filter(a => a.status === 'Pending').length;
-  const verified = achievements.filter(a => a.status === 'Verified').length;
-  const rejected = achievements.filter(a => a.status === 'Rejected').length;
-  const total = achievements.length;
+  const scopedAchievements = React.useMemo(
+    () => filterHodDepartmentAchievements(achievements, user, departments),
+    [achievements, user, departments]
+  );
+
+  const pending = scopedAchievements.filter(a => a.status === 'Pending').length;
+  const verified = scopedAchievements.filter(a => a.status === 'Verified').length;
+  const rejected = scopedAchievements.filter(a => a.status === 'Rejected').length;
+  const total = scopedAchievements.length;
 
   // Category distribution for charts
   const categoryData = React.useMemo(() => {
     const counts = {};
-    achievements.forEach(a => {
+    scopedAchievements.forEach(a => {
       const cat = a.category || 'Other';
       counts[cat] = (counts[cat] || 0) + 1;
     });
     return Object.entries(counts).map(([name, value]) => ({ name, value }));
-  }, [achievements]);
+  }, [scopedAchievements]);
 
   // Level distribution
   const levelData = React.useMemo(() => {
     const counts = { College: 0, State: 0, National: 0, International: 0 };
-    achievements.forEach(a => {
+    scopedAchievements.forEach(a => {
       const lvl = a.level || 'Unspecified';
       if (counts[lvl] !== undefined) counts[lvl]++;
       else counts[lvl] = 1;
     });
     return Object.entries(counts).map(([name, count]) => ({ name, count }));
-  }, [achievements]);
+  }, [scopedAchievements]);
 
   // Department distribution
   const departmentData = React.useMemo(() => {
     const counts = {};
-    departments.forEach(d => {
-      counts[d.dept_name] = 0;
-    });
-    achievements.forEach(a => {
+    scopedAchievements.forEach(a => {
       if (a.student_dept) {
         counts[a.student_dept] = (counts[a.student_dept] || 0) + 1;
       }
@@ -115,7 +120,7 @@ export const FacultyDashboard = () => {
         return { name, shortName, count };
       })
       .filter(item => item.count > 0);
-  }, [achievements]);
+  }, [scopedAchievements]);
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -125,30 +130,22 @@ export const FacultyDashboard = () => {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-college-gold text-maroon-950 uppercase">
-                {isHod ? 'HOD Departmental Console' : 'Coordinator Governance Console'}
+                {isCoordinator ? 'Coordinator Governance Console' : 'HOD Departmental Console'}
               </span>
               <span className="text-xs text-white/75 font-medium">SMVITM Bantakal</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black font-display tracking-tight mt-1 text-white">
-              {isHod ? 'Departmental Achievement Overview' : 'Achievement Verification & Poster Studio'}
+              {isCoordinator ? 'Achievement Verification & Poster Studio' : 'Departmental Achievement Overview'}
             </h2>
             <p className="text-xs text-white/80 mt-1 max-w-xl leading-relaxed">
-              {isHod
-                ? 'Monitor departmental student achievements, verification progress, and generate accreditation-ready PDF & Excel reports.'
-                : 'Authenticate student certificate submissions, manage the verification queue, design institutional victory posters, and export analytics.'}
+              {isCoordinator
+                ? 'Authenticate student certificate submissions, manage the verification queue, design institutional victory posters, and export analytics.'
+                : 'Monitor departmental student achievements, verification progress, and generate accreditation-ready PDF & Excel reports.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {isHod ? (
-              <button
-                onClick={() => navigate('/hod/reports')}
-                className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-100 text-maroon-900 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-maroon-700" />
-                <span>Department Reports</span>
-              </button>
-            ) : (
+            {isCoordinator ? (
               <>
                 <button
                   onClick={() => navigate('/faculty/pending-verifications')}
@@ -158,13 +155,21 @@ export const FacultyDashboard = () => {
                   <span>Pending Queue ({pending})</span>
                 </button>
                 <button
-                  onClick={() => navigate('/faculty/poster-studio')}
+                  onClick={() => navigate('/faculty/generate-poster')}
                   className="inline-flex items-center gap-2 px-5 py-3 bg-college-gold hover:bg-yellow-400 text-maroon-950 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
                 >
                   <Sparkles className="w-4 h-4 text-maroon-900" />
                   <span>Poster Studio</span>
                 </button>
               </>
+            ) : (
+              <button
+                onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/reports')}
+                className="inline-flex items-center gap-2 px-5 py-3 bg-white hover:bg-slate-100 text-maroon-900 text-xs font-bold rounded-2xl shadow-lg transition transform hover:-translate-y-0.5"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-maroon-700" />
+                <span>Department Reports</span>
+              </button>
             )}
           </div>
         </div>
@@ -178,7 +183,7 @@ export const FacultyDashboard = () => {
           subtitle="Action required by coordinator"
           icon={Clock}
           variant="amber"
-          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/pending-verifications')}
+          onClick={() => navigate(isCoordinator ? '/faculty/pending-verifications' : isHod ? '/hod/reports' : '/faculty/all-records')}
         />
         <StatCard
           title="Verified Records"
@@ -202,7 +207,7 @@ export const FacultyDashboard = () => {
           subtitle="Institutional victory posters"
           icon={Sparkles}
           variant="maroon"
-          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/generate-poster')}
+          onClick={() => navigate(isCoordinator ? '/faculty/generate-poster' : isHod ? '/hod/reports' : '/faculty/all-records')}
         />
       </div>
 
@@ -215,7 +220,7 @@ export const FacultyDashboard = () => {
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-display">
                 Achievements by Category
               </h3>
-              <p className="text-xs text-slate-500">Distribution across technical, sports, cultural, certifications</p>
+              <p className="text-xs text-slate-500">Distribution across Technical, Sports, Cultural, Academic &amp; Other</p>
             </div>
             <TrendingUp className="w-4 h-4 text-maroon-700" />
           </div>
@@ -281,7 +286,11 @@ export const FacultyDashboard = () => {
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-display">
                 Achievements by Department
               </h3>
-              <p className="text-xs text-slate-500">Distribution of authenticated student milestone records across all college branches</p>
+              <p className="text-xs text-slate-500">
+                {isHod
+                  ? 'Authenticated student milestone records for your assigned department'
+                  : 'Distribution of authenticated student milestone records across all college branches'}
+              </p>
             </div>
             <Award className="w-4 h-4 text-maroon-700" />
           </div>
@@ -317,40 +326,44 @@ export const FacultyDashboard = () => {
 
       {/* Quick Access Tiles */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div
-          onClick={() => navigate('/faculty/all-records')}
-          className="p-5 bg-white border border-slate-200 rounded-2xl shadow-card hover:border-maroon-400 hover:shadow-card-hover transition cursor-pointer flex items-center justify-between"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-blue-50 text-blue-700 rounded-xl">
-              <FolderOpen className="w-5 h-5" />
+        {!isHod && (
+          <div
+            onClick={() => navigate('/faculty/all-records')}
+            className="p-5 bg-white border border-slate-200 rounded-2xl shadow-card hover:border-maroon-400 hover:shadow-card-hover transition cursor-pointer flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-blue-50 text-blue-700 rounded-xl">
+                <FolderOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-900">All Records Master</h4>
+                <p className="text-[11px] text-slate-500">Search, filter &amp; inspect</p>
+              </div>
             </div>
-            <div>
-              <h4 className="text-xs font-bold text-slate-900">All Records Master</h4>
-              <p className="text-[11px] text-slate-500">Search, filter &amp; inspect</p>
-            </div>
+            <ArrowRight className="w-4 h-4 text-slate-400" />
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400" />
-        </div>
+        )}
+
+        {isCoordinator && (
+          <div
+            onClick={() => navigate('/faculty/poster-templates')}
+            className="p-5 bg-white border border-slate-200 rounded-2xl shadow-card hover:border-maroon-400 hover:shadow-card-hover transition cursor-pointer flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-amber-50 text-amber-700 rounded-xl">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-900">Poster Templates</h4>
+                <p className="text-[11px] text-slate-500">Manage institutional themes</p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-400" />
+          </div>
+        )}
 
         <div
-          onClick={() => navigate('/faculty/poster-templates')}
-          className="p-5 bg-white border border-slate-200 rounded-2xl shadow-card hover:border-maroon-400 hover:shadow-card-hover transition cursor-pointer flex items-center justify-between"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-amber-50 text-amber-700 rounded-xl">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-slate-900">Poster Templates</h4>
-              <p className="text-[11px] text-slate-500">Manage 5 college themes</p>
-            </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400" />
-        </div>
-
-        <div
-          onClick={() => navigate('/faculty/reports')}
+          onClick={() => navigate(isHod ? '/hod/reports' : '/faculty/reports')}
           className="p-5 bg-white border border-slate-200 rounded-2xl shadow-card hover:border-maroon-400 hover:shadow-card-hover transition cursor-pointer flex items-center justify-between"
         >
           <div className="flex items-center gap-3">

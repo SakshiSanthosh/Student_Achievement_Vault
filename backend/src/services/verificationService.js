@@ -15,7 +15,8 @@ const verificationService = {
    * - Coordinator: sees ONLY the Pending achievements in their assigned category(ies)
    */
   async getPendingVerifications(user, categoryId = null) {
-    if (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: Only Coordinators and Administrators can access the verification queue.'),
         { statusCode: 403 }
@@ -24,7 +25,7 @@ const verificationService = {
 
     const filters = { status: STATUS.PENDING };
 
-    if (user.role === ROLES.COORDINATOR) {
+    if (userRole === ROLES.COORDINATOR) {
       const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
       if (assignedCatIds.length === 0) {
         throw Object.assign(
@@ -53,7 +54,8 @@ const verificationService = {
    * inserts the verification record, and updates the achievement status.
    */
   async recordDecision({ achievementId, decision, remarks }, reviewerUser, userToken = null) {
-    if (reviewerUser.role !== ROLES.COORDINATOR && reviewerUser.role !== ROLES.ADMIN) {
+    const reviewerRole = normalizeRole(reviewerUser?.role);
+    if (reviewerRole !== ROLES.COORDINATOR && reviewerRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: You do not have permission to verify or reject achievements.'),
         { statusCode: 403 }
@@ -67,7 +69,7 @@ const verificationService = {
     }
 
     // Coordinator: enforce multi-category assignment authorization
-    if (reviewerUser.role === ROLES.COORDINATOR) {
+    if (reviewerRole === ROLES.COORDINATOR) {
       const assignedCatIds = await resolveCoordinatorCategoryIds(db, reviewerUser.user_id);
       if (assignedCatIds.length === 0) {
         throw Object.assign(

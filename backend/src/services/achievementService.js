@@ -10,7 +10,7 @@ const { EDITABLE_FIELDS, validateUpdateAchievement } = require('../validators/ac
 const logger = require('../utils/logger');
 
 function assertOwnedStorageRef(fileRef, user, existingRef = null) {
-  if (!fileRef || user?.role === ROLES.ADMIN) return;
+  if (!fileRef || normalizeRole(user?.role) === ROLES.ADMIN) return;
   const raw = String(fileRef).trim();
   if (!raw) return;
 
@@ -55,6 +55,46 @@ function canAccessAchievementCertificate(ach, user) {
   if (userRole === ROLES.FACULTY) return false;
   if (userRole !== ROLES.STUDENT) return true;
   return Number(ach?.student_id) === Number(user.user_id);
+}
+
+function deriveAchievementYear(dateValue, explicitYear = undefined) {
+  if (explicitYear !== undefined) {
+    if (explicitYear === null || explicitYear === '' || /^(unknown|null)$/i.test(String(explicitYear).trim())) {
+      return null;
+    }
+    const parsedExplicit = Number(explicitYear);
+    if (Number.isInteger(parsedExplicit) && parsedExplicit >= 2000 && parsedExplicit <= 2100) {
+      return parsedExplicit;
+    }
+  }
+  if (!dateValue) return null;
+  const str = String(dateValue).trim();
+  const leadingYearMatch = str.match(/^(\d{4})(?:-\d{2}-\d{2}|$)/);
+  const year = leadingYearMatch ? Number(leadingYearMatch[1]) : new Date(str).getUTCFullYear();
+  return Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : null;
+}
+
+function matchesAchievementYearFilter(ach, rawYearFilter) {
+  if (rawYearFilter === undefined || rawYearFilter === null) return true;
+  const text = String(rawYearFilter).trim();
+  if (!text || /^all$/i.test(text)) return true;
+  const yr = ach?.achievement_year;
+  if (/^(unknown|null)$/i.test(text)) {
+    return yr === null || yr === undefined || yr === '';
+  }
+  if (/^\d{4}$/.test(text)) {
+    return Number(yr) === Number(text);
+  }
+  return true;
+}
+
+function formatTeamMemberForViewer(member, userRole) {
+  if (!member || typeof member !== 'object') return member;
+  if (userRole === ROLES.STUDENT) {
+    const { email: _redactedEmail, ...safeMember } = member;
+    return safeMember;
+  }
+  return member;
 }
 
 async function resolveAccessibleFileUrl(fileRef) {
@@ -131,19 +171,29 @@ const achievementService = {
       );
     }
 
+    const requestedYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
+    if (requestedYear !== undefined && requestedYear !== null && String(requestedYear).trim() !== '') {
+      queryFilters.achievement_year = String(requestedYear).trim();
+    }
+
     const list = await db.getAchievements(queryFilters);
     const enriched = this.enrichAchievements(list, user);
     const hydrated = await this._attachStudentAndTeamMetadata(enriched, user);
 
+    let scoped = hydrated;
     if (userRole === ROLES.HOD) {
       const targetDeptId = Number(user.dept_id);
-      return hydrated.filter((ach) => {
+      scoped = hydrated.filter((ach) => {
         const ownerDeptId = ach.student_dept_id ?? ach.dept_id;
-        return ownerDeptId == null || Number(ownerDeptId) === targetDeptId;
+        return ownerDeptId != null && Number(ownerDeptId) === targetDeptId;
       });
     }
 
-    return hydrated;
+    if (queryFilters.achievement_year) {
+      return scoped.filter((ach) => matchesAchievementYearFilter(ach, queryFilters.achievement_year));
+    }
+
+    return scoped;
   },
 
   async _attachStudentAndTeamMetadata(list, user = null) {
@@ -169,6 +219,8 @@ const achievementService = {
       logger.warn('Metadata lookup skipped in achievementService:', e.message);
     }
 
+    const viewerRole = normalizeRole(user?.role);
+
     const result = [];
     for (const ach of list) {
       const owner = usersMap.get(ach.student_id);
@@ -179,7 +231,7 @@ const achievementService = {
         try {
           const teamRows = await db.getTeamMembers(ach.team_id);
           if (Array.isArray(teamRows) && teamRows.length > 0) {
-            members = teamRows.map(m => ({
+            members = teamRows.map(m => formatTeamMemberForViewer({
               user_id: m.student_id,
               name: m.users?.name || usersMap.get(m.student_id)?.name || '',
               usn: m.users?.usn_or_emp_id || usersMap.get(m.student_id)?.usn_or_emp_id || '',
@@ -187,18 +239,22 @@ const achievementService = {
               department: m.users?.dept_id ? (deptsMap.get(m.users.dept_id) || '') : '',
               photo_url: toFileUrl(m.users?.photo_file_id || usersMap.get(m.student_id)?.photo_file_id),
               is_lead: m.student_id === ach.student_id,
-            }));
+            }, viewerRole));
           }
         } catch (e) {
           // ignore
         }
+      } else if (Array.isArray(members)) {
+        members = members.map((m) => formatTeamMemberForViewer({ ...m }, viewerRole));
       }
 
-      const allowCert = canAccessAchievementCertificate(ach, user);
-      const resolvedCertUrl = allowCert
+      const allowProofFiles = canAccessAchievementCertificate(ach, user);
+      const resolvedCertUrl = allowProofFiles
         ? (await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url)
         : null;
-      const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
+      const resolvedStageUrl = allowProofFiles
+        ? (await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url)
+        : null;
       const resolvedOwnerPhoto = await resolveAccessibleFileUrl(owner?.photo_file_id);
 
       if (Array.isArray(members)) {
@@ -217,17 +273,20 @@ const achievementService = {
         student_dept_id: owner?.dept_id ?? ach.student_dept_id ?? ach.dept_id ?? null,
         student_dept: ach.student_dept || deptName,
         student_photo: ach.student_photo || resolvedOwnerPhoto,
-        certificate_file_id: allowCert ? ach.certificate_file_id : null,
+        certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
         certificate_url: resolvedCertUrl,
-        certificate_urls: allowCert
+        certificate_urls: allowProofFiles
           ? (Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0 && !storageService.parseFileRef(ach.certificate_file_id || '')
             ? ach.certificate_urls
             : (resolvedCertUrl ? [resolvedCertUrl] : []))
           : [],
+        stage_photo_file_id: allowProofFiles ? ach.stage_photo_file_id : null,
         event_photo_url: resolvedStageUrl,
-        additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0 && !storageService.parseFileRef(ach.stage_photo_file_id || '')
-          ? ach.additional_picture_urls
-          : (resolvedStageUrl ? [resolvedStageUrl] : []),
+        additional_picture_urls: allowProofFiles
+          ? (Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0 && !storageService.parseFileRef(ach.stage_photo_file_id || '')
+            ? ach.additional_picture_urls
+            : (resolvedStageUrl ? [resolvedStageUrl] : []))
+          : [],
         members,
       });
     }
@@ -237,24 +296,27 @@ const achievementService = {
   enrichAchievements(list, user = null) {
     if (!Array.isArray(list)) return [];
     return list.map(ach => {
-      const allowCert = canAccessAchievementCertificate(ach, user);
-      const certUrl = allowCert ? (ach.certificate_url || toFileUrl(ach.certificate_file_id)) : null;
-      const stageUrl = ach.event_photo_url || toFileUrl(ach.stage_photo_file_id);
+      const allowProofFiles = canAccessAchievementCertificate(ach, user);
+      const certUrl = allowProofFiles ? (ach.certificate_url || toFileUrl(ach.certificate_file_id)) : null;
+      const stageUrl = allowProofFiles ? (ach.event_photo_url || toFileUrl(ach.stage_photo_file_id)) : null;
       return {
         ...ach,
         category: ach.category || resolveCategoryName(ach.category_id),
         type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
-        certificate_file_id: allowCert ? ach.certificate_file_id : null,
+        certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
         certificate_url: certUrl,
-        certificate_urls: allowCert
+        certificate_urls: allowProofFiles
           ? (Array.isArray(ach.certificate_urls) && ach.certificate_urls.length > 0
             ? ach.certificate_urls
             : (certUrl ? [certUrl] : []))
           : [],
+        stage_photo_file_id: allowProofFiles ? ach.stage_photo_file_id : null,
         event_photo_url: stageUrl,
-        additional_picture_urls: Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
-          ? ach.additional_picture_urls
-          : (stageUrl ? [stageUrl] : []),
+        additional_picture_urls: allowProofFiles
+          ? (Array.isArray(ach.additional_picture_urls) && ach.additional_picture_urls.length > 0
+            ? ach.additional_picture_urls
+            : (stageUrl ? [stageUrl] : []))
+          : [],
       };
     });
   },
@@ -332,44 +394,48 @@ const achievementService = {
       );
     }
 
-    const allowCert = canAccessAchievementCertificate(ach, user);
-    const resolvedCertUrl = allowCert
+    const allowProofFiles = canAccessAchievementCertificate(ach, user);
+    const resolvedCertUrl = allowProofFiles
       ? (await resolveAccessibleFileUrl(ach.certificate_file_id) || ach.certificate_url)
       : null;
-    const resolvedStageUrl = await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url;
+    const resolvedStageUrl = allowProofFiles
+      ? (await resolveAccessibleFileUrl(ach.stage_photo_file_id) || ach.event_photo_url)
+      : null;
     const resolvedMembers = teamMembers.length > 0
-      ? await Promise.all(teamMembers.map(async (m) => ({
+      ? await Promise.all(teamMembers.map(async (m) => formatTeamMemberForViewer({
           user_id: m.student_id,
           name: m.users?.name || '',
           usn: m.users?.usn_or_emp_id || '',
           email: m.users?.email || '',
           photo_url: await resolveAccessibleFileUrl(m.users?.photo_file_id),
           is_lead: m.student_id === ach.student_id,
-        })))
+        }, userRole)))
       : undefined;
 
     return {
       ...ach,
       category: ach.category || resolveCategoryName(ach.category_id),
       type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
-      certificate_file_id: allowCert ? ach.certificate_file_id : null,
+      certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
       certificate_url: resolvedCertUrl,
-      certificate_urls: allowCert && resolvedCertUrl ? [resolvedCertUrl] : [],
+      certificate_urls: allowProofFiles && resolvedCertUrl ? [resolvedCertUrl] : [],
+      stage_photo_file_id: allowProofFiles ? ach.stage_photo_file_id : null,
       event_photo_url: resolvedStageUrl,
-      additional_picture_urls: resolvedStageUrl ? [resolvedStageUrl] : [],
+      additional_picture_urls: allowProofFiles && resolvedStageUrl ? [resolvedStageUrl] : [],
       members: resolvedMembers,
     };
   },
 
   async createAchievement(payload, user) {
-    if (user.role !== ROLES.STUDENT && user.role !== ROLES.ADMIN) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole !== ROLES.STUDENT && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Only active students can submit achievement records.'),
         { statusCode: 403 }
       );
     }
 
-    if (user.is_active === false && user.approval_status !== 'Pending') {
+    if (user.is_active === false) {
       throw Object.assign(
         new Error('Deactivated user accounts cannot submit achievements.'),
         { statusCode: 403 }
@@ -461,6 +527,7 @@ const achievementService = {
       level,
       position:            payload.position.trim(),
       achievement_date:    payload.achievement_date,
+      achievement_year:    deriveAchievementYear(payload.achievement_date, payload.achievement_year),
       place:               payload.place ? payload.place.trim() : null,
       organization_name:   payload.organization_name ? payload.organization_name.trim() : null,
       certificate_file_id: payload.certificate_file_id || payload.certificate_url || null,
@@ -486,21 +553,28 @@ const achievementService = {
       );
     }
 
-    if (user.role === ROLES.STUDENT && existing.student_id !== user.user_id) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    }
+    if (userRole === ROLES.STUDENT && existing.student_id !== user.user_id) {
       throw Object.assign(
         new Error('Unauthorized: You can only modify your own achievements.'),
         { statusCode: 403 }
       );
     }
 
-    if (existing.status !== STATUS.PENDING && user.role !== ROLES.ADMIN) {
+    if (existing.status !== STATUS.PENDING && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error(`Cannot modify achievement. Current status is '${existing.status}'. Only 'Pending' records can be edited.`),
         { statusCode: 409 }
       );
     }
 
-    if (user.role === ROLES.STUDENT) {
+    if (userRole !== ROLES.ADMIN) {
       const errors = validateUpdateAchievement(updates);
       if (errors.length > 0) {
         throw Object.assign(new Error(errors.join(' ')), { statusCode: 400 });
@@ -522,6 +596,38 @@ const achievementService = {
           : updates[field];
       }
     }
+    if (updates.category !== undefined || (userRole === ROLES.ADMIN && updates.category_id !== undefined)) {
+      const resolvedCatId = resolveCategoryId(updates.category_id ?? updates.category);
+      if (!resolvedCatId) {
+        throw Object.assign(new Error('Valid category is required.'), { statusCode: 400 });
+      }
+      safeUpdates.category_id = resolvedCatId;
+    }
+    if (updates.type === 'Individual') {
+      safeUpdates.team_id = null;
+      safeUpdates.data_source = 'STUDENT_PORTAL';
+    } else if (updates.type === 'Team' && !existing.team_id) {
+      const memberIds = Array.isArray(updates.members)
+        ? updates.members.map(m => (typeof m === 'object' && m ? (m.user_id || m.id) : m)).filter(Boolean)
+        : (updates.member_ids || []);
+      if (memberIds.length > 0) {
+        const teamService = require('./teamService');
+        const teamRes = await teamService.createTeam({
+          team_name: (updates.team_name || updates.title || existing.title || 'Student Team').trim(),
+          member_ids: memberIds,
+        }, user);
+        if (teamRes.team?.team_id) {
+          safeUpdates.team_id = teamRes.team.team_id;
+          safeUpdates.data_source = 'TEAM_PORTAL';
+        }
+      }
+    }
+    if (updates.achievement_date !== undefined || updates.achievement_year !== undefined) {
+      safeUpdates.achievement_year = deriveAchievementYear(
+        updates.achievement_date !== undefined ? updates.achievement_date : existing.achievement_date,
+        updates.achievement_year
+      );
+    }
 
     return await db.updateAchievement(achievementId, safeUpdates);
   },
@@ -540,18 +646,32 @@ const achievementService = {
       );
     }
 
-    if (existing.student_id !== user.user_id && user.role !== ROLES.ADMIN) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole === ROLES.FACULTY) {
+      throw Object.assign(
+        new Error('Access denied: Faculty accounts do not have application access.'),
+        { statusCode: 403 }
+      );
+    }
+    if (existing.student_id !== user.user_id && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: You can only resubmit your own achievements.'),
         { statusCode: 403 }
       );
     }
 
-    if (existing.status !== STATUS.REJECTED && user.role !== ROLES.ADMIN) {
+    if (existing.status !== STATUS.REJECTED && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error(`Can only resubmit achievements that are 'Rejected'. Current status: '${existing.status}'.`),
         { statusCode: 409 }
       );
+    }
+
+    if (userRole !== ROLES.ADMIN && resubmitData && Object.keys(resubmitData).length > 0) {
+      const errors = validateUpdateAchievement(resubmitData);
+      if (errors.length > 0) {
+        throw Object.assign(new Error(errors.join(' ')), { statusCode: 400 });
+      }
     }
 
     if (resubmitData.certificate_file_id !== undefined) {
@@ -579,24 +699,54 @@ const achievementService = {
       }
     }
 
+    let resolvedCategoryId = existing.category_id;
+    if (resubmitData.category !== undefined || (userRole === ROLES.ADMIN && resubmitData.category_id !== undefined)) {
+      const candidateCat = resolveCategoryId(resubmitData.category_id ?? resubmitData.category);
+      if (!candidateCat) {
+        throw Object.assign(new Error('Valid category is required.'), { statusCode: 400 });
+      }
+      resolvedCategoryId = candidateCat;
+    }
+
+    let resolvedTeamId = existing.team_id;
+    let resolvedDataSource = existing.data_source;
+    if (resubmitData.type === 'Individual') {
+      resolvedTeamId = null;
+      resolvedDataSource = 'STUDENT_PORTAL';
+    } else if (resubmitData.type === 'Team' && !resolvedTeamId) {
+      const memberIds = Array.isArray(resubmitData.members)
+        ? resubmitData.members.map(m => (typeof m === 'object' && m ? (m.user_id || m.id) : m)).filter(Boolean)
+        : (resubmitData.member_ids || []);
+      if (memberIds.length > 0) {
+        const teamService = require('./teamService');
+        const teamRes = await teamService.createTeam({
+          team_name: (resubmitData.team_name || resubmitData.title || existing.title || 'Student Team').trim(),
+          member_ids: memberIds,
+        }, user);
+        resolvedTeamId = teamRes.team ? teamRes.team.team_id : null;
+        resolvedDataSource = resolvedTeamId ? 'TEAM_PORTAL' : existing.data_source;
+      }
+    }
+
     // Build new record by copying parent fields, then applying allowlisted edits
     const newRecord = {
       student_id:             existing.student_id,
-      category_id:            existing.category_id,
+      category_id:            resolvedCategoryId,
       title:                  existing.title,
       description:            existing.description,
       level:                  existing.level,
       position:               existing.position,
       achievement_date:       existing.achievement_date,
+      achievement_year:       existing.achievement_year ?? deriveAchievementYear(existing.achievement_date),
       place:                  existing.place,
       organization_name:      existing.organization_name,
       certificate_file_id:    existing.certificate_file_id,
       stage_photo_file_id:    existing.stage_photo_file_id,
-      team_id:                existing.team_id,
+      team_id:                resolvedTeamId,
       auto_filled:            false,
       extraction_confidence:  null,
       name_match:             false,
-      data_source:            existing.data_source,
+      data_source:            resolvedDataSource,
       status:                 STATUS.PENDING,
       submitted_at:           new Date().toISOString(),
       // DB v3.2 resubmission tracking
@@ -611,6 +761,12 @@ const achievementService = {
           ? (normalizeLevel(resubmitData[field]) || existing.level)
           : resubmitData[field];
       }
+    }
+    if (resubmitData.achievement_date !== undefined || resubmitData.achievement_year !== undefined) {
+      newRecord.achievement_year = deriveAchievementYear(
+        resubmitData.achievement_date !== undefined ? resubmitData.achievement_date : newRecord.achievement_date,
+        resubmitData.achievement_year
+      );
     }
 
     return await db.createAchievement(newRecord);

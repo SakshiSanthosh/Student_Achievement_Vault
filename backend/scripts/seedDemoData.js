@@ -418,6 +418,10 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         level: achSpec.level,
         position: achSpec.position,
         achievement_date: achSpec.achievement_date,
+        achievement_year:
+          achSpec.achievement_year !== undefined
+            ? achSpec.achievement_year
+            : (achSpec.achievement_date ? Number(String(achSpec.achievement_date).slice(0, 4)) : null),
         place: achSpec.place,
         organization_name: achSpec.organization_name,
         certificate_file_id: certFileId,

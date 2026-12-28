@@ -1,6 +1,7 @@
 'use strict';
 
 const teamService = require('../services/teamService');
+const { validateCreateTeam } = require('../validators/teamValidator');
 const { successResponse, errorResponse } = require('../utils/response');
 
 const teamController = {
@@ -10,15 +11,16 @@ const teamController = {
    */
   async createTeam(req, res, next) {
     try {
-      const { team_name, member_ids } = req.body;
-      if (!team_name || typeof team_name !== 'string' || !team_name.trim()) {
-        return errorResponse(res, 'team_name is required.', 400);
+      const validationErrors = validateCreateTeam(req.body || {});
+      if (validationErrors.length > 0) {
+        return errorResponse(res, validationErrors.join(' '), 400);
       }
+      const { team_name, member_ids } = req.body;
       const result = await teamService.createTeam(
         { teamName: team_name.trim(), memberIds: member_ids || [] },
         req.user
       );
-      successResponse(res, result, 201);
+      successResponse(res, result, 'Team created successfully.', 201);
     } catch (err) {
       next(err);
     }

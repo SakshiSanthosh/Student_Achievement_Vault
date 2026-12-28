@@ -68,7 +68,11 @@ const userController = {
 
   async updateUser(req, res, next) {
     try {
-      const updated = await userService.updateUser(Number(req.params.id), req.body, req.user);
+      const targetId = Number(req.params.id);
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        return errorResponse(res, 'Invalid user ID.', 400);
+      }
+      const updated = await userService.updateUser(targetId, req.body, req.user);
       return successResponse(res, updated, 'User updated successfully.');
     } catch (err) {
       next(err);
@@ -77,7 +81,11 @@ const userController = {
 
   async toggleStatus(req, res, next) {
     try {
-      const updated = await userService.toggleUserStatus(Number(req.params.id), req.user);
+      const targetId = Number(req.params.id);
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        return errorResponse(res, 'Invalid user ID.', 400);
+      }
+      const updated = await userService.toggleUserStatus(targetId, req.user);
       return successResponse(res, updated, 'User status toggled successfully.');
     } catch (err) {
       next(err);

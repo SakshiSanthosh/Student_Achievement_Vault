@@ -142,7 +142,7 @@ export const authService = {
         throw new Error('Unable to retrieve user profile.');
       }
 
-      if (profile.is_active === false && profile.approval_status !== 'Pending') {
+      if (profile.is_active === false) {
         await authService.clearStaleSession();
         throw new Error('Your account has been deactivated. Please contact SMVITM Admin.');
       }
@@ -308,7 +308,7 @@ export const authService = {
         }
       }
 
-      if (!profile || (profile.is_active === false && profile.approval_status !== 'Pending') || (profile.role || '').toUpperCase() === 'FACULTY') {
+      if (!profile || profile.is_active === false || (profile.role || '').toUpperCase() === 'FACULTY') {
         await authService.clearStaleSession();
         return null;
       }

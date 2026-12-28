@@ -281,9 +281,16 @@ const fileController = {
       await assertCanAccessFile(fileId, req.user);
 
       const { stream, mimeType, filename } = await fileService.getFileStream(fileId);
+      const safeFilename = String(filename || 'document').replace(/[\r\n"\\\/;]+/g, '_');
 
       res.setHeader('Content-Type', mimeType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `inline; filename="${filename || fileId}"`);
+      res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+      stream.on('error', (streamErr) => {
+        if (!res.headersSent) {
+          return next(streamErr);
+        }
+        res.destroy(streamErr);
+      });
       stream.pipe(res);
     } catch (err) {
       next(err);

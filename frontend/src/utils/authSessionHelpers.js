@@ -182,3 +182,70 @@ export function sanitizeImageUrl(url) {
   }
   return null;
 }
+
+export const DEFAULT_ACHIEVEMENT_YEARS = ['2026', '2025', '2024', '2023'];
+
+/**
+ * Returns the achievement's DB `achievement_year` as a 4-digit string or `'Unknown'` when NULL.
+ */
+export function getAchievementYearValue(achievement) {
+  if (!achievement) return 'Unknown';
+  const raw = achievement.achievement_year;
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return 'Unknown';
+  }
+  const text = String(raw).trim();
+  if (/^(unknown|null)$/i.test(text)) return 'Unknown';
+  return text;
+}
+
+/**
+ * Builds ordered achievement-year filter options: 2026, 2025, 2024, 2023 (plus any other numeric years), then Unknown.
+ */
+export function getAchievementYearOptions(achievements = []) {
+  const numericYears = new Set(DEFAULT_ACHIEVEMENT_YEARS);
+  for (const a of Array.isArray(achievements) ? achievements : []) {
+    const val = getAchievementYearValue(a);
+    if (val !== 'Unknown' && /^\d{4}$/.test(val)) {
+      numericYears.add(val);
+    }
+  }
+  const sortedNumeric = Array.from(numericYears).sort((a, b) => Number(b) - Number(a));
+  return [...sortedNumeric, 'Unknown'];
+}
+
+export function matchesAchievementYear(achievement, selectedYear) {
+  if (!selectedYear || selectedYear === 'All') return true;
+  return getAchievementYearValue(achievement) === String(selectedYear);
+}
+
+/**
+ * Aggregates achievement counts by `achievement_year` (`2023`, `2024`, `2025`, `2026`, `Unknown`).
+ */
+export function buildAchievementYearChartData(achievements = []) {
+  const baseOrder = ['2023', '2024', '2025', '2026'];
+  const counts = { 2023: 0, 2024: 0, 2025: 0, 2026: 0 };
+  const extraNumeric = new Set();
+  let unknownCount = 0;
+
+  for (const a of Array.isArray(achievements) ? achievements : []) {
+    const yr = getAchievementYearValue(a);
+    if (yr === 'Unknown') {
+      unknownCount += 1;
+    } else if (/^\d{4}$/.test(yr)) {
+      if (counts[yr] === undefined) extraNumeric.add(yr);
+      counts[yr] = (counts[yr] || 0) + 1;
+    } else {
+      unknownCount += 1;
+    }
+  }
+
+  const orderedNumeric = [
+    ...baseOrder,
+    ...Array.from(extraNumeric).sort((a, b) => Number(a) - Number(b)),
+  ];
+
+  const rows = orderedNumeric.map((yr) => ({ year: yr, count: counts[yr] || 0 }));
+  rows.push({ year: 'Unknown', count: unknownCount });
+  return rows;
+}

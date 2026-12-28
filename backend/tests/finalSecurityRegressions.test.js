@@ -10,6 +10,7 @@ const coordinatorService = require('../src/services/coordinatorService');
 const fileController = require('../src/controllers/fileController');
 const departmentController = require('../src/controllers/departmentController');
 const reportService = require('../src/services/reportService');
+const reportController = require('../src/controllers/reportController');
 const posterController = require('../src/controllers/posterController');
 const posterService = require('../src/services/posterService');
 const fileService = require('../src/services/fileService');
@@ -1118,6 +1119,378 @@ describe('Final Security & Architecture Regression Suite', () => {
       await expect(
         reportService.getDashboardMetrics({ user_id: 999, role: 'UNKNOWN' })
       ).rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    test('Phase 1 Critical: achievement_year persistence, Unknown (NULL) filtering, fail-closed HOD, Coordinator strict multi-category poster, teammate redaction, and controller responses', async () => {
+      // 1. createAchievement, updatePendingAchievement, and resubmitAchievement derive achievement_year while keeping legacy NULL intact
+      db.findPotentialDuplicateAchievements.mockResolvedValue([]);
+      db.createAchievement.mockImplementation(async (rec) => ({ achievement_id: 950, ...rec }));
+      const created = await achievementService.createAchievement(
+        {
+          title: '2025 Hackathon Win',
+          category: 'Technical',
+          level: 'National',
+          position: 'First Prize',
+          achievement_date: '2025-11-18',
+          certificate_file_id: 'sb:certificates/students/18/c.pdf',
+        },
+        { user_id: 18, role: ROLES.STUDENT, is_active: true }
+      );
+      expect(created.achievement_year).toBe(2025);
+
+      db.getAchievementById.mockResolvedValueOnce({
+        achievement_id: 950,
+        student_id: 18,
+        status: STATUS.PENDING,
+        achievement_date: '2025-11-18',
+        achievement_year: 2025,
+      });
+      db.updateAchievement.mockImplementation(async (id, upd) => ({ achievement_id: id, ...upd }));
+      const updated = await achievementService.updatePendingAchievement(
+        950,
+        { achievement_date: '2024-03-02' },
+        { user_id: 18, role: ROLES.STUDENT }
+      );
+      expect(updated.achievement_year).toBe(2024);
+
+      db.getAchievementById.mockResolvedValueOnce({
+        achievement_id: 55,
+        legacy_achievement_id: 'A012',
+        student_id: 18,
+        category_id: 1,
+        title: 'Legacy Un-dated Award',
+        description: 'Desc',
+        level: 'State',
+        position: 'First Prize',
+        achievement_date: null,
+        achievement_year: null,
+        status: STATUS.REJECTED,
+        resubmission_cycle: 0,
+      });
+      const resubmittedNull = await achievementService.resubmitAchievement(
+        55,
+        { title: 'Legacy Un-dated Award Updated' },
+        { user_id: 18, role: ROLES.STUDENT }
+      );
+      expect(resubmittedNull.achievement_year).toBeNull();
+
+      // 2. reportService & achievementService filter by achievement_year including Unknown (NULL) & return byYear
+      const mixedYearRows = [
+        { achievement_id: 1, student_id: 18, dept_id: 2, category_id: 1, level: 'National', status: STATUS.VERIFIED, achievement_year: 2023 },
+        { achievement_id: 2, student_id: 18, dept_id: 2, category_id: 1, level: 'State', status: STATUS.VERIFIED, achievement_year: 2025 },
+        { achievement_id: 13, student_id: 18, dept_id: 2, category_id: 1, level: 'College', status: STATUS.PENDING, achievement_year: null, legacy_achievement_id: 'A053' },
+        { achievement_id: 99, student_id: 777, dept_id: null, category_id: 1, level: 'State', status: STATUS.VERIFIED, achievement_year: 2026 },
+      ];
+      db.getUsers.mockResolvedValue([{ user_id: 18, dept_id: 2, name: 'Rakshitha' }]);
+      db.getDepartments.mockResolvedValue([{ dept_id: 2, dept_name: 'AI-DS' }]);
+      db.getAchievements.mockResolvedValue(mixedYearRows);
+
+      const hodUnknownOnly = await achievementService.getAchievements(
+        { achievement_year: 'Unknown' },
+        { user_id: 40, role: ROLES.HOD, dept_id: 2 }
+      );
+      expect(hodUnknownOnly.map((a) => a.achievement_id)).toEqual([13]);
+
+      // HOD fail-closed: row 99 with null dept_id MUST be excluded even when All Years is requested
+      db.getAchievements.mockResolvedValue(mixedYearRows);
+      const hodAllYears = await achievementService.getAchievements({}, { user_id: 40, role: ROLES.HOD, dept_id: 2 });
+      expect(hodAllYears.map((a) => a.achievement_id)).toEqual([1, 2, 13]);
+
+      db.getAchievements.mockResolvedValueOnce(mixedYearRows);
+      const hodMetricsAll = await reportService.getDashboardMetrics({ user_id: 40, role: ROLES.HOD, dept_id: 2 });
+      expect(hodMetricsAll.total).toBe(3);
+      expect(hodMetricsAll.byYear).toEqual({ 2023: 1, 2025: 1, Unknown: 1 });
+
+      db.getAchievements.mockResolvedValueOnce(mixedYearRows);
+      const adminMetrics2025 = await reportService.getDashboardMetrics({ user_id: 1, role: ROLES.ADMIN }, { year: '2025' });
+      expect(adminMetrics2025.total).toBe(1);
+      expect(adminMetrics2025.byYear).toEqual({ 2025: 1 });
+
+      // 3. Coordinator strict multi-achievement poster authorization (blocks mixed Cat 1 + Cat 2 poster for Cat 1 Coordinator)
+      db.getPosterById.mockResolvedValueOnce({
+        poster_id: 777,
+        achievement_id: 701,
+        generated_by: 5,
+        is_published: false,
+        poster_file_id: 'sb:posters/posters/POSTER_777.png',
+      });
+      db.getPosterAchievements.mockResolvedValueOnce([
+        { poster_id: 777, achievement_id: 701 },
+        { poster_id: 777, achievement_id: 702 },
+      ]);
+      db.getAchievementById.mockImplementation(async (id) =>
+        id === 701
+          ? { achievement_id: 701, category_id: 1, status: STATUS.VERIFIED }
+          : { achievement_id: 702, category_id: 2, status: STATUS.VERIFIED }
+      );
+      db.getCoordinatorCategoriesForUser.mockResolvedValueOnce([{ coordinator_id: 5, category_id: 1 }]);
+      await expect(
+        posterService.publishPoster(777, true, { user_id: 5, role: ROLES.COORDINATOR })
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      // 4. Non-owner teammate redacts event_photo_url, additional_picture_urls, stage_photo_file_id, and members[].email
+      storageService.resolveAccessibleUrl.mockClear();
+      db.getAchievements.mockResolvedValueOnce([
+        {
+          achievement_id: 920,
+          student_id: 18,
+          team_id: 66,
+          category_id: 1,
+          title: 'Team Stage Achievement',
+          status: STATUS.VERIFIED,
+          certificate_file_id: 'sb:certificates/students/18/cert.pdf',
+          stage_photo_file_id: 'sb:certificates/event-photos/18/stage.png',
+        },
+      ]);
+      db.getTeamMembers.mockResolvedValue([
+        { team_id: 66, student_id: 18, users: { name: 'Lead Student', email: 'lead@sode-edu.in', usn_or_emp_id: '4MW24AD034', dept_id: 2 } },
+        { team_id: 66, student_id: 99, users: { name: 'Teammate', email: 'mate@sode-edu.in', usn_or_emp_id: '4MW24AD099', dept_id: 2 } },
+      ]);
+      const mateView = await achievementService.getAchievements({}, { user_id: 99, role: ROLES.STUDENT });
+      expect(mateView[0].stage_photo_file_id).toBeNull();
+      expect(mateView[0].event_photo_url).toBeNull();
+      expect(mateView[0].additional_picture_urls).toEqual([]);
+      expect(mateView[0].members.every((m) => m.email === undefined)).toBe(true);
+      expect(storageService.resolveAccessibleUrl).not.toHaveBeenCalledWith('sb:certificates/event-photos/18/stage.png', expect.anything());
+
+      // 5. Controller successResponse status codes & envelopes (including sendPosterEmail)
+      const posterController = require('../src/controllers/posterController');
+      const reportController = require('../src/controllers/reportController');
+      const teamController = require('../src/controllers/teamController');
+      const makeMockRes = () => ({
+        statusCode: 0,
+        body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(payload) { this.body = payload; return this; },
+      });
+
+      db.getPosterById.mockResolvedValueOnce({
+        poster_id: 808,
+        achievement_id: 701,
+        generated_by: 1,
+        is_published: true,
+        poster_file_id: 'sb:posters/posters/POSTER_808.png',
+      });
+      db.getPosterAchievements.mockResolvedValueOnce([]);
+      const emailRes = makeMockRes();
+      const emailNext = jest.fn();
+      await posterController.sendPosterEmail(
+        { params: { id: '808' }, body: { to: ['hod@sode-edu.in'] }, user: { user_id: 1, role: ROLES.ADMIN } },
+        emailRes,
+        emailNext
+      );
+      expect(emailNext).not.toHaveBeenCalled();
+      expect(emailRes.statusCode).toBe(200);
+      expect(typeof emailRes.body.message).toBe('string');
+
+      db.logReport.mockResolvedValueOnce({ report_id: 12 });
+      const logRes = makeMockRes();
+      await reportController.logReport(
+        { body: { format: 'PDF', filters_used: {} }, user: { user_id: 1, role: ROLES.ADMIN } },
+        logRes,
+        jest.fn()
+      );
+      expect(logRes.statusCode).toBe(201);
+      expect(typeof logRes.body.message).toBe('string');
+
+      db.getUserById.mockResolvedValueOnce({ user_id: 99, role: ROLES.STUDENT, is_active: true, name: 'Mate' });
+      db.createTeam.mockResolvedValueOnce({ team_id: 500, team_name: 'Alpha' });
+      db.addTeamMember.mockResolvedValue({});
+      db.getTeamMembers.mockResolvedValueOnce([]);
+      const teamRes = makeMockRes();
+      await teamController.createTeam(
+        { body: { team_name: 'Alpha', member_ids: [99] }, user: { user_id: 18, role: ROLES.STUDENT } },
+        teamRes,
+        jest.fn()
+      );
+      expect(teamRes.statusCode).toBe(201);
+      expect(typeof teamRes.body.message).toBe('string');
+    });
+
+    test('Phase 2 High: edit/resubmit category+validation, strict active checks, role normalization, stream safety, numeric IDs, user validation & wired validators', async () => {
+      const participationController = require('../src/controllers/participationController');
+      const posterController = require('../src/controllers/posterController');
+      const teamController = require('../src/controllers/teamController');
+      const userService = require('../src/services/userService');
+      const fileService = require('../src/services/fileService');
+      const { EventEmitter } = require('events');
+
+      const makeMockRes = () => ({
+        statusCode: 0,
+        body: null,
+        headers: {},
+        setHeader(k, v) { this.headers[k] = v; },
+        status(code) { this.statusCode = code; return this; },
+        json(payload) { this.body = payload; return this; },
+        destroy: jest.fn(),
+      });
+
+      db.getAchievementById.mockReset();
+
+      // 1. updatePendingAchievement & resubmitAchievement preserve/validate category and block non-prize position
+      db.getAchievementById.mockResolvedValueOnce({
+        achievement_id: 951,
+        student_id: 18,
+        category_id: 1,
+        status: STATUS.PENDING,
+        achievement_date: '2026-01-10',
+      });
+      db.updateAchievement.mockImplementationOnce(async (id, upd) => ({ achievement_id: id, ...upd }));
+      const edited = await achievementService.updatePendingAchievement(
+        951,
+        { category: 'Sports', title: 'Updated Sports Award', position: 'First Prize' },
+        { user_id: 18, role: 'student' }
+      );
+      expect(edited.category_id).toBe(2);
+
+      db.getAchievementById.mockResolvedValueOnce({
+        achievement_id: 952,
+        student_id: 18,
+        category_id: 1,
+        status: STATUS.REJECTED,
+        title: 'Rejected Award',
+        level: 'National',
+        position: 'Winner',
+        achievement_date: '2026-02-01',
+      });
+      await expect(
+        achievementService.resubmitAchievement(
+          952,
+          { position: 'Participation Certificate' },
+          { user_id: 18, role: ROLES.STUDENT }
+        )
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      // 2. Deprecated approval_status='Pending' never bypasses is_active=false in requireRole / requireActiveUser / createAchievement
+      const inactivePendingUser = { user_id: 77, role: ROLES.STUDENT, is_active: false, approval_status: 'Pending' };
+      const roleRes = makeMockRes();
+      requireRole([ROLES.STUDENT])({ user: inactivePendingUser }, roleRes, jest.fn());
+      expect(roleRes.statusCode).toBe(403);
+      const activeRes = makeMockRes();
+      requireActiveUser()({ headers: {}, user: inactivePendingUser }, activeRes, jest.fn());
+      expect(activeRes.statusCode).toBe(403);
+      await expect(
+        achievementService.createAchievement({ title: 'Win' }, inactivePendingUser)
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      // 3. streamFile sanitizes Content-Disposition filename and propagates stream error
+      db.getAchievementById.mockResolvedValueOnce({
+        achievement_id: 10,
+        student_id: 18,
+        certificate_file_id: 'sb:certificates/students/18/evil.pdf',
+      });
+      const fakeStream = new EventEmitter();
+      fakeStream.pipe = jest.fn();
+      jest.spyOn(fileService, 'getFileStream').mockResolvedValueOnce({
+        stream: fakeStream,
+        mimeType: 'application/pdf',
+        filename: 'bad"\r\n/file;name.pdf',
+      });
+      const streamRes = makeMockRes();
+      const streamNext = jest.fn();
+      await fileController.streamFile(
+        { params: { fileId: 'sb:certificates/students/18/evil.pdf' }, user: { user_id: 18, role: ROLES.STUDENT } },
+        streamRes,
+        streamNext
+      );
+      expect(streamRes.headers['Content-Disposition']).toBe('inline; filename="bad_file_name.pdf"');
+      fakeStream.emit('error', new Error('upstream aborted'));
+      expect(streamNext).toHaveBeenCalledWith(expect.objectContaining({ message: 'upstream aborted' }));
+
+      // 4. Non-numeric / non-positive IDs return 400 across controllers
+      for (const invokeBadId of [
+        (r) => achievementController.getAchievementById({ params: { id: 'abc' }, user: { user_id: 1, role: ROLES.ADMIN } }, r, jest.fn()),
+        (r) => achievementController.updatePending({ params: { id: '0' }, body: {}, user: { user_id: 18, role: ROLES.STUDENT } }, r, jest.fn()),
+        (r) => participationController.getParticipationById({ params: { id: '-5' }, user: { user_id: 18, role: ROLES.STUDENT } }, r, jest.fn()),
+        (r) => userController.updateUser({ params: { id: 'nan' }, body: {}, user: { user_id: 1, role: ROLES.ADMIN } }, r, jest.fn()),
+        (r) => userController.toggleStatus({ params: { id: 'abc' }, user: { user_id: 1, role: ROLES.ADMIN } }, r, jest.fn()),
+      ]) {
+        const badRes = makeMockRes();
+        await invokeBadId(badRes);
+        expect(badRes.statusCode).toBe(400);
+      }
+
+      // 5. userService createUser & updateUser validate email, year_of_study, name & role casing
+      await expect(
+        userService.createUser({ name: 'Test', email: 'not-an-email', role: 'STUDENT' }, { user_id: 1, role: 'admin' })
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        userService.updateUser(18, { year_of_study: 9 }, { user_id: 18, role: 'student' })
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      // 6. posterController.savePoster & teamController.createTeam invoke validators cleanly
+      const badPosterRes = makeMockRes();
+      await posterController.savePoster(
+        { params: {}, body: { edit_data: 'not-an-object' }, user: { user_id: 1, role: ROLES.ADMIN } },
+        badPosterRes,
+        jest.fn()
+      );
+      expect(badPosterRes.statusCode).toBe(400);
+
+      const badTeamRes = makeMockRes();
+      await teamController.createTeam(
+        { body: { team_name: 'Valid Team', member_ids: 'not-array' }, user: { user_id: 18, role: ROLES.STUDENT } },
+        badTeamRes,
+        jest.fn()
+      );
+      expect(badTeamRes.statusCode).toBe(400);
+    });
+
+    test('Phase 3 UI & API: report logs hydrate record_count + faculty_name and db joins teams(team_name)', async () => {
+      const makeRes = () => ({
+        statusCode: 200,
+        payload: null,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.payload = body; return this; },
+      });
+
+      db.logReport.mockResolvedValueOnce({
+        report_id: 88,
+        generated_by: 25,
+        format: 'PDF',
+        filters_used: { status: 'Verified', record_count: 14 },
+        generated_at: '2026-12-28T12:00:00Z',
+      });
+      db.getUsers.mockResolvedValueOnce([
+        { user_id: 25, name: 'Dr. Kavitha Coordinator' },
+      ]);
+      db.getReportLogs.mockResolvedValueOnce([
+        {
+          report_id: 88,
+          generated_by: 25,
+          format: 'PDF',
+          filters_used: { status: 'Verified', record_count: 14 },
+          generated_at: '2026-12-28T12:00:00Z',
+        },
+      ]);
+
+      const logRes = makeRes();
+      await reportController.logReport(
+        {
+          body: { format: 'PDF', report_type: 'PDF_EXPORT', record_count: 14, filters_used: { status: 'Verified' } },
+          user: { user_id: 25, name: 'Dr. Kavitha Coordinator', role: ROLES.COORDINATOR },
+        },
+        logRes,
+        jest.fn()
+      );
+      expect(logRes.statusCode).toBe(201);
+      expect(logRes.payload.data).toMatchObject({
+        record_count: 14,
+        faculty_name: 'Dr. Kavitha Coordinator',
+      });
+
+      const logs = await reportService.getReportLogs({ user_id: 25, role: ROLES.COORDINATOR });
+      expect(logs[0]).toMatchObject({
+        report_id: 88,
+        record_count: 14,
+        faculty_name: 'Dr. Kavitha Coordinator',
+      });
+
+      const dbSource = fs.readFileSync(
+        path.resolve(__dirname, '../src/integrations/supabase/db.js'),
+        'utf8'
+      );
+      expect(dbSource).toContain('teams(team_name)');
     });
   });
 });

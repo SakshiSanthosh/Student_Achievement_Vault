@@ -54,7 +54,7 @@ const coordinatorController = {
         category_id,
         req.user.user_id
       );
-      successResponse(res, data, 201);
+      successResponse(res, data, 'Category coordinator assigned successfully.', 201);
     } catch (err) {
       next(err);
     }

@@ -638,7 +638,7 @@ describe('New Student Self-Registration, Email Verification & Role Regression Ch
     ).rejects.toMatchObject({ statusCode: 403, code: 'EMAIL_NOT_CONFIRMED' });
   });
 
-  test('E. Verified self-registered student logs in immediately without Admin approval (including legacy approval_status=Pending rows), while Admin-deactivated accounts stay blocked', async () => {
+  test('E. Verified self-registered student logs in immediately without Admin approval (including legacy approval_status=Pending rows once activated), while inactive accounts stay blocked', async () => {
     const legacyPendingStudent = {
       user_id: 703,
       auth_id: 'auth-pending-703',
@@ -648,7 +648,7 @@ describe('New Student Self-Registration, Email Verification & Role Regression Ch
       role: ROLES.STUDENT,
       dept_id: 1,
       year_of_study: 2,
-      is_active: false,
+      is_active: true,
       approval_status: 'Pending',
     };
 
@@ -678,6 +678,18 @@ describe('New Student Self-Registration, Email Verification & Role Regression Ch
     const next = jest.fn();
     await authenticate(req, res, next);
     expect(next).toHaveBeenCalled();
+
+    // Inactive accounts stay strictly blocked even if approval_status is 'Pending'
+    const inactivePendingStudent = {
+      ...legacyPendingStudent,
+      user_id: 705,
+      is_active: false,
+      approval_status: 'Pending',
+    };
+    db.getUserByEmail.mockResolvedValue(inactivePendingStudent);
+    await expect(
+      authService.login('verified.24ad079@sode-edu.in', 'Password@123')
+    ).rejects.toMatchObject({ statusCode: 403 });
 
     // Admin-deactivated account (approval_status !== 'Pending', is_active: false) remains blocked
     const deactivatedStudent = {

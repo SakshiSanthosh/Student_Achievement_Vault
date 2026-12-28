@@ -12,6 +12,10 @@ import {
   getRemainingCooldownSeconds,
   filterHodDepartmentAchievements,
   sanitizeImageUrl,
+  getAchievementYearValue,
+  getAchievementYearOptions,
+  matchesAchievementYear,
+  buildAchievementYearChartData,
 } from './authSessionHelpers.js';
 
 const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
@@ -153,5 +157,37 @@ describe('Frontend Institutional Validation & Viewer Regression Suite', () => {
     assert.equal(sanitizeImageUrl(signed), signed);
     assert.equal(sanitizeImageUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
     assert.equal(sanitizeImageUrl('/api/v1/files/stream/abc'), '/api/v1/files/stream/abc');
+  });
+
+  test('achievement_year helpers handle 2023-2026, NULL->Unknown, multi-year options, and consistent chart counts', () => {
+    const sample = [
+      { achievement_id: 1, achievement_year: 2023, achievement_date: '2023-05-10' },
+      { achievement_id: 2, achievement_year: 2024, achievement_date: '2024-08-12' },
+      { achievement_id: 3, achievement_year: 2025, achievement_date: '2025-09-14' },
+      { achievement_id: 4, achievement_year: 2026, achievement_date: '2026-01-20' },
+      { achievement_id: 13, legacy_achievement_id: 'A053', achievement_year: null, achievement_date: null },
+      { achievement_id: 55, legacy_achievement_id: 'A012', achievement_year: null, achievement_date: '2024-01-01' },
+    ];
+
+    assert.equal(getAchievementYearValue(sample[0]), '2023');
+    assert.equal(getAchievementYearValue(sample[4]), 'Unknown');
+    // Must rely on achievement_year only (never override NULL with achievement_date)
+    assert.equal(getAchievementYearValue(sample[5]), 'Unknown');
+
+    const options = getAchievementYearOptions(sample);
+    assert.deepEqual(options, ['2026', '2025', '2024', '2023', 'Unknown']);
+
+    assert.equal(sample.filter((a) => matchesAchievementYear(a, 'All')).length, 6);
+    assert.equal(sample.filter((a) => matchesAchievementYear(a, '2025')).length, 1);
+    assert.equal(sample.filter((a) => matchesAchievementYear(a, 'Unknown')).length, 2);
+
+    const chart = buildAchievementYearChartData(sample);
+    assert.deepEqual(chart, [
+      { year: '2023', count: 1 },
+      { year: '2024', count: 1 },
+      { year: '2025', count: 1 },
+      { year: '2026', count: 1 },
+      { year: 'Unknown', count: 2 },
+    ]);
   });
 });

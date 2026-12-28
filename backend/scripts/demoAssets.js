@@ -792,7 +792,13 @@ function buildDemoBlueprint({
       reviewerKey: 'coord_alpha',
       remarks: 'Team roster certificate lacks match referee signature.',
     },
-  ];
+  ].map((ach) => ({
+    ...ach,
+    achievement_year:
+      ach.achievement_year !== undefined
+        ? ach.achievement_year
+        : (ach.achievement_date ? Number(String(ach.achievement_date).slice(0, 4)) : null),
+  }));
 
   // Participations (only seeded when Migration 008 public.participations exists live)
   const participations = [

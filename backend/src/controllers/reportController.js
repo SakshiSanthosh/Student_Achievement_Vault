@@ -34,16 +34,17 @@ const reportController = {
    */
   async logReport(req, res, next) {
     try {
-      const { report_type, reportType, format, filters_applied, filtersApplied, filters_used } = req.body;
+      const { report_type, reportType, format, filters_applied, filtersApplied, filters_used, record_count } = req.body;
       const data = await reportService.logReportExport(
         {
           reportType: report_type || reportType || format,
           format: format || report_type || reportType,
           filtersApplied: filters_used || filters_applied || filtersApplied || {},
+          recordCount: record_count,
         },
         req.user
       );
-      successResponse(res, data, 201);
+      successResponse(res, data, 'Report export logged successfully.', 201);
     } catch (err) {
       next(err);
     }

@@ -39,7 +39,7 @@ const authService = {
       );
     }
 
-    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
+    if (!appUser.is_active) {
       throw Object.assign(
         new Error('Your institutional account has been deactivated. Please contact SMVITM Admin.'),
         { statusCode: 403 }
@@ -140,14 +140,14 @@ const authService = {
     }
 
     // 4.2. Validate eligibility before creating credentials in Auth provider
-    if (!studentRecord.is_active && studentRecord.approval_status !== 'Pending') {
+    if (!studentRecord.is_active) {
       throw Object.assign(
         new Error('Account claim blocked: Target student record is inactive. Please contact SMVITM administration.'),
         { statusCode: 403 }
       );
     }
 
-    if (studentRecord.role && studentRecord.role !== ROLES.STUDENT) {
+    if (studentRecord.role && normalizeRole(studentRecord.role) !== ROLES.STUDENT) {
       throw Object.assign(
         new Error('Account registration is only available for student accounts.'),
         { statusCode: 403 }
@@ -426,7 +426,7 @@ const authService = {
       );
     }
 
-    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
+    if (!appUser.is_active) {
       throw Object.assign(
         new Error('This institutional account has been deactivated. Please contact SMVITM Admin.'),
         { statusCode: 403 }
@@ -514,7 +514,7 @@ const authService = {
       );
     }
 
-    if (candidate.role && candidate.role !== ROLES.STUDENT) {
+    if (candidate.role && normalizeRole(candidate.role) !== ROLES.STUDENT) {
       throw Object.assign(
         new Error('Account claim is only available for student records.'),
         { statusCode: 403 }
@@ -619,7 +619,7 @@ const authService = {
    * Uses Supabase Auth admin API - no old password required.
    */
   async adminResetPassword(targetUserId, newPassword = 'Password@123', actorUser) {
-    if (actorUser.role !== ROLES.ADMIN) {
+    if (normalizeRole(actorUser?.role) !== ROLES.ADMIN) {
       throw Object.assign(new Error('Unauthorized: Only administrators can reset account passwords.'), { statusCode: 403 });
     }
 

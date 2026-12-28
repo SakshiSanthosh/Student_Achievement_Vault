@@ -60,6 +60,8 @@ export const GeneratePosterPage = () => {
   const [editingPosterId, setEditingPosterId] = useState(null);
   const [canvasInitialData, setCanvasInitialData] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Share Modal state
   const [sharePoster, setSharePoster] = useState(null);
@@ -82,6 +84,8 @@ export const GeneratePosterPage = () => {
 
   // Load data
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [verified, tmpls, posters, depts, cats] = await Promise.all([
         achievementService.getAchievements({ status: 'Verified' }),
@@ -100,7 +104,11 @@ export const GeneratePosterPage = () => {
         setCategoryOptions(['All', ...cats.map(c => c.category_name)]);
       }
     } catch (err) {
-      toastError(err.message || 'Unable to load verified achievements or posters.');
+      const message = err?.message || 'Unable to load verified achievements or posters.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -204,14 +212,18 @@ export const GeneratePosterPage = () => {
   const { readyList, generatedList } = useMemo(() => {
     const posterAchIds = new Set();
     savedPosters.forEach((p) => {
-      if (p.achievement_id) posterAchIds.add(p.achievement_id);
+      if (p.achievement_id != null && p.achievement_id !== '') {
+        posterAchIds.add(Number(p.achievement_id));
+      }
       if (Array.isArray(p.achievement_ids)) {
-        p.achievement_ids.forEach((id) => posterAchIds.add(id));
+        p.achievement_ids.forEach((id) => {
+          if (id != null && id !== '') posterAchIds.add(Number(id));
+        });
       }
     });
 
     // Ready = verified achievements without a saved poster
-    const ready = verifiedAchievements.filter(a => !posterAchIds.has(a.achievement_id));
+    const ready = verifiedAchievements.filter(a => !posterAchIds.has(Number(a.achievement_id)));
 
     // Generated = paired (poster + its verified achievement)
     const generated = [];
@@ -492,7 +504,9 @@ export const GeneratePosterPage = () => {
   // RENDER: EDITOR MODE
   // ═══════════════════════════════════════════════════════════════
   if (mode === 'editor') {
-    const activeSavedPoster = editingPosterId ? savedPosters.find(sp => sp.poster_id === editingPosterId) : null;
+    const activeSavedPoster = editingPosterId != null && editingPosterId !== ''
+      ? savedPosters.find(sp => Number(sp.poster_id) === Number(editingPosterId))
+      : null;
 
     return (
       <div className="space-y-6 animate-fadeIn pb-12">
@@ -686,6 +700,27 @@ export const GeneratePosterPage = () => {
       </div>
 
       {/* Tabs */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading verified achievements and posters...</span>
+        </div>
+      )}
+
       <div className="flex items-center gap-2 border-b border-slate-200">
         <button
           type="button"

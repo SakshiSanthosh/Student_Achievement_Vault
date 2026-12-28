@@ -5,7 +5,12 @@ import { achievementService } from '../../services/achievementService';
 import { reportService } from '../../services/reportService';
 import { userService } from '../../services/userService';
 import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
-import { filterHodDepartmentAchievements } from '../../utils/authSessionHelpers';
+import {
+  filterHodDepartmentAchievements,
+  getAchievementYearOptions,
+  getAchievementYearValue,
+  matchesAchievementYear,
+} from '../../utils/authSessionHelpers';
 import { StatusChip } from '../../components/common/StatusChip';
 import { DataTable } from '../../components/tables/DataTable';
 import {
@@ -20,6 +25,7 @@ import {
   Layers,
   X,
   Users,
+  RefreshCw,
 } from 'lucide-react';
 
 export const ReportsPage = () => {
@@ -30,6 +36,8 @@ export const ReportsPage = () => {
   const [reportLogs, setReportLogs] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const userRoleUpper = (user?.role || '').toUpperCase();
   const isHod = userRoleUpper === 'HOD';
@@ -57,16 +65,12 @@ export const ReportsPage = () => {
   }, [isHod, hodDeptName]);
 
   const availableYears = useMemo(() => {
-    const years = new Set(['2026', '2025', '2024', '2023']);
-    achievements.forEach((a) => {
-      if (a.achievement_date && String(a.achievement_date).length >= 4) {
-        years.add(String(a.achievement_date).slice(0, 4));
-      }
-    });
-    return Array.from(years).sort((a, b) => b.localeCompare(a));
+    return getAchievementYearOptions(achievements);
   }, [achievements]);
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [achs, logs, depts, cats] = await Promise.all([
         achievementService.getAchievements(),
@@ -79,7 +83,11 @@ export const ReportsPage = () => {
       setDepartments(Array.isArray(depts) ? depts : []);
       setCategories(Array.isArray(cats) ? cats : []);
     } catch (err) {
-      console.error('Failed to load reports data:', err);
+      const message = err?.message || 'Unable to load reports and audit history.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -97,7 +105,7 @@ export const ReportsPage = () => {
       const matchDept = department === 'All' || a.student_dept === department;
       const matchLevel = level === 'All' || a.level === level;
       const matchStatus = status === 'All' || a.status === status;
-      const matchYear = year === 'All' || (a.achievement_date && a.achievement_date.startsWith(year));
+      const matchYear = matchesAchievementYear(a, year);
       const matchType = type === 'All' || (a.type || 'Individual') === type;
 
       const members = Array.isArray(a.members) && a.members.length > 0
@@ -287,10 +295,20 @@ export const ReportsPage = () => {
       render: (row) => <span className="font-medium text-maroon-700">{row.position}</span>,
     },
     {
+      header: 'Year',
+      key: 'achievement_year',
+      sortable: true,
+      render: (row) => (
+        <span className="text-slate-600 font-mono text-[11px] font-semibold">
+          {getAchievementYearValue(row)}
+        </span>
+      ),
+    },
+    {
       header: 'Date',
       key: 'achievement_date',
       sortable: true,
-      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date || 'N/A'}</span>,
+      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date || 'Unknown'}</span>,
     },
     {
       header: 'Status',
@@ -315,6 +333,27 @@ export const ReportsPage = () => {
       </div>
 
       {/* Report Configuration Card */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading institutional report data...</span>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 shadow-card space-y-6">
         <div className="flex items-center gap-2 pb-3 border-b border-slate-100 text-sm font-bold text-slate-900 font-display">
           <Filter className="w-4 h-4 text-maroon-700" />
@@ -399,10 +438,10 @@ export const ReportsPage = () => {
             </select>
           </div>
 
-          {/* Academic Year */}
+          {/* Achievement Year */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Event Year
+              Achievement Year
             </label>
             <select
               value={year}
@@ -617,7 +656,7 @@ export const ReportsPage = () => {
         <div className="flex items-center gap-2 pb-3 border-b border-slate-100 text-sm font-bold text-slate-900 font-display">
           <History className="w-4 h-4 text-maroon-700" />
           <span>
-            {user?.role === 'HOD' ? 'Audit History of Downloaded Reports' : 'Audit History of Generated Reports'} ({displayedLogs.length})
+            {isHod ? 'Audit History of Downloaded Reports' : 'Audit History of Generated Reports'} ({displayedLogs.length})
           </span>
         </div>
 
@@ -637,7 +676,7 @@ export const ReportsPage = () => {
                   </div>
                   <div>
                     <p className="font-bold text-slate-900">
-                      {log.filters_used?.category || 'All'} Category • {log.record_count} Records
+                      {log.filters_used?.category || 'All'} Category • {log.record_count ?? 0} Records
                       {log.filters_used?.type && log.filters_used.type !== 'All' && (
                         <span className="text-purple-700 font-semibold ml-1.5">• Type: {log.filters_used.type}</span>
                       )}
@@ -649,7 +688,7 @@ export const ReportsPage = () => {
                       )}
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      {user?.role === 'HOD' ? 'Downloaded' : 'Generated'} by {log.faculty_name} on {new Date(log.generated_at).toLocaleString()}
+                      {isHod ? 'Downloaded' : 'Generated'} by {log.faculty_name || 'Staff Member'} on {new Date(log.generated_at).toLocaleString()}
                     </p>
                   </div>
                 </div>

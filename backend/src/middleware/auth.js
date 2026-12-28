@@ -80,7 +80,7 @@ async function authenticate(req, res, next) {
       );
     }
 
-    if (!appUser.is_active && appUser.approval_status !== 'Pending') {
+    if (!appUser.is_active) {
       return errorResponse(res, 'Your institutional account has been deactivated.', 403);
     }
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const posterService = require('../services/posterService');
+const { validateSavePoster } = require('../validators/posterValidator');
 const { successResponse, errorResponse } = require('../utils/response');
 
 const posterController = {
@@ -108,10 +109,26 @@ const posterController = {
     try {
       // On PUT, inject poster_id from URL params
       const posterData = { ...req.body };
-      if (req.params.id) posterData.poster_id = Number(req.params.id);
+      if (req.params.id !== undefined) {
+        const parsedId = Number(req.params.id);
+        if (!Number.isInteger(parsedId) || parsedId <= 0) {
+          return errorResponse(res, 'Invalid poster ID.', 400);
+        }
+        posterData.poster_id = parsedId;
+      }
+
+      const validationErrors = validateSavePoster(posterData);
+      if (validationErrors.length > 0) {
+        return errorResponse(res, validationErrors.join(' '), 400);
+      }
 
       const data = await posterService.savePoster(posterData, req.user);
-      successResponse(res, data, posterData.poster_id ? 200 : 201);
+      successResponse(
+        res,
+        data,
+        posterData.poster_id ? 'Poster updated successfully.' : 'Poster saved successfully.',
+        posterData.poster_id ? 200 : 201
+      );
     } catch (err) {
       next(err);
     }
@@ -197,7 +214,7 @@ const posterController = {
         ...req.body,
       }, req.user);
 
-      successResponse(res, result, 200, result.message);
+      successResponse(res, result, result.message || 'Poster announcement dispatched.', 200);
     } catch (err) {
       next(err);
     }

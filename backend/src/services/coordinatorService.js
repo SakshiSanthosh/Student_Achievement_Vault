@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('../integrations/supabase/db');
-const { ROLES } = require('../constants/roles');
+const { ROLES, normalizeRole } = require('../constants/roles');
 const { CATEGORIES, resolveCategoryId, resolveCategoryName } = require('../constants/categories');
 
 const coordinatorService = {
@@ -102,9 +102,10 @@ const coordinatorService = {
     }
 
     // Ensure user has Coordinator role (promote Faculty if applicable)
-    if (user.role === ROLES.FACULTY) {
+    const userRole = normalizeRole(user.role);
+    if (userRole === ROLES.FACULTY) {
       await db.updateUser(user.user_id, { role: ROLES.COORDINATOR });
-    } else if (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN) {
+    } else if (userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error(`User '${user.name}' has role '${user.role}'. Only Faculty, Coordinators, or Admins can be assigned as category coordinators.`),
         { statusCode: 400 }

@@ -452,7 +452,8 @@ export const MyAchievementsPage = () => {
       ) : (
         /* Table View */
         <div className="bg-white border border-slate-200 rounded-3xl shadow-card overflow-hidden">
-          <table className="w-full text-left border-collapse text-xs">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <th className="py-3 px-4">Title / Event</th>
@@ -511,6 +512,7 @@ export const MyAchievementsPage = () => {
               </tbody>
             </table>
           </div>
+        </div>
       )}
 
       {!loading && !loadError && totalPages > 1 && (
@@ -688,7 +690,7 @@ export const MyAchievementsPage = () => {
                             )}
                           </div>
                           <div className="text-[10px] text-slate-500 font-mono">
-                            {m.usn} • {m.dept}
+                            {m.usn} • {m.department || m.dept || 'SMVITM'}
                           </div>
                         </div>
                       </div>

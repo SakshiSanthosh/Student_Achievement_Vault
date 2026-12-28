@@ -447,11 +447,28 @@ export const AddAchievementPage = () => {
         }
       }
 
+const OCR_CATEGORY_MAP = {
+  Technical: 'Technical',
+  Sports: 'Sports',
+  Cultural: 'Cultural',
+  Academic: 'Academic',
+  Certification: 'Academic',
+  Internship: 'Other',
+  Other: 'Other',
+};
+const OCR_LEVEL_MAP = {
+  College: 'College',
+  Zonal: 'State',
+  State: 'State',
+  National: 'National',
+  International: 'International',
+};
+
       setFormData((prev) => ({
         ...prev,
         title: bestResult.title || prev.title,
-        category: bestResult.category || prev.category,
-        level: bestResult.level || prev.level,
+        category: OCR_CATEGORY_MAP[bestResult.category] || prev.category,
+        level: OCR_LEVEL_MAP[bestResult.level] || prev.level,
         position: bestResult.position || prev.position,
         achievement_date: bestResult.date || prev.achievement_date,
         description: bestResult.description || prev.description,
@@ -1519,7 +1536,6 @@ export const AddAchievementPage = () => {
                     className="w-full px-3.5 py-2 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
                   >
                     <option value="College">College</option>
-                    <option value="Zonal">Zonal</option>
                     <option value="State">State</option>
                     <option value="National">National</option>
                     <option value="International">International</option>

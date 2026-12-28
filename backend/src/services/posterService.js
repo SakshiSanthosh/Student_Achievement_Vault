@@ -81,7 +81,10 @@ async function canUserAccessPoster(poster, user, context = {}) {
     if (achIds.length === 0) {
       return Number(poster.generated_by) === Number(user.user_id);
     }
-    return linkedAchs.some((a) => allowedCatIds.includes(resolveCategoryId(a.category_id ?? a.category)));
+    if (linkedAchs.length !== achIds.length) {
+      return false;
+    }
+    return linkedAchs.every((a) => allowedCatIds.includes(resolveCategoryId(a.category_id ?? a.category)));
   }
 
   if (userRole === ROLES.FACULTY) return false;
@@ -358,7 +361,8 @@ const posterService = {
    * Only Coordinator or Admin can publish.
    */
   async publishPoster(posterId, isPublished, user) {
-    if (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: Only Coordinators and Administrators can publish posters.'),
         { statusCode: 403 }
@@ -391,7 +395,8 @@ const posterService = {
    * Only Coordinator or Admin can delete.
    */
   async deletePoster(posterId, user) {
-    if (user.role !== ROLES.COORDINATOR && user.role !== ROLES.ADMIN) {
+    const userRole = normalizeRole(user?.role);
+    if (userRole !== ROLES.COORDINATOR && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: Only Coordinators and Administrators can delete posters.'),
         { statusCode: 403 }

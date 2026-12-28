@@ -15,6 +15,7 @@ import {
   X,
   Sparkles,
   Layers,
+  RefreshCw,
 } from 'lucide-react';
 
 export const PosterTemplatesPage = () => {
@@ -23,6 +24,8 @@ export const PosterTemplatesPage = () => {
   const [categories, setCategories] = useState([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Delete modal
   const [deleteConfirm, setDeleteConfirm] = useState({
@@ -53,6 +56,8 @@ export const PosterTemplatesPage = () => {
   });
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [tmpls, cats] = await Promise.all([
         templateService.getTemplates(true),
@@ -61,7 +66,11 @@ export const PosterTemplatesPage = () => {
       setTemplates(Array.isArray(tmpls) ? tmpls : []);
       setCategories(Array.isArray(cats) ? cats : []);
     } catch (err) {
-      toastError(err.message || 'Unable to load templates.');
+      const message = err?.message || 'Unable to load templates.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -223,6 +232,31 @@ export const PosterTemplatesPage = () => {
       </div>
 
       {/* Grid of Templates */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="p-8 rounded-3xl bg-white border border-slate-200 text-xs text-slate-600 flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-maroon-700" />
+          <span>Loading poster templates...</span>
+        </div>
+      ) : templates.length === 0 ? (
+        <div className="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
+          <p className="text-sm font-bold text-slate-800">No Poster Templates Found</p>
+          <p className="text-xs text-slate-500">Create a custom poster template to get started.</p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {templates.map((tmpl) => (
           <div
@@ -329,6 +363,7 @@ export const PosterTemplatesPage = () => {
           </div>
         ))}
       </div>
+      )}
 
       {/* Add / Edit Template Modal */}
       {isModalOpen && (

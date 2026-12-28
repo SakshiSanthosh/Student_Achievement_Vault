@@ -1,7 +1,7 @@
 'use strict';
 
 const participationService = require('../services/participationService');
-const { successResponse } = require('../utils/response');
+const { successResponse, errorResponse } = require('../utils/response');
 
 const participationController = {
   async getMyParticipations(req, res, next) {
@@ -20,7 +20,11 @@ const participationController = {
 
   async getParticipationById(req, res, next) {
     try {
-      const record = await participationService.getParticipationById(Number(req.params.id), req.user);
+      const participationId = Number(req.params.id);
+      if (!Number.isInteger(participationId) || participationId <= 0) {
+        return errorResponse(res, 'Invalid participation ID.', 400);
+      }
+      const record = await participationService.getParticipationById(participationId, req.user);
       return successResponse(res, record, 'Participation record fetched successfully.');
     } catch (err) {
       next(err);
@@ -43,8 +47,12 @@ const participationController = {
 
   async updateParticipation(req, res, next) {
     try {
+      const participationId = Number(req.params.id);
+      if (!Number.isInteger(participationId) || participationId <= 0) {
+        return errorResponse(res, 'Invalid participation ID.', 400);
+      }
       const updated = await participationService.updateParticipation(
-        Number(req.params.id),
+        participationId,
         req.body,
         req.user
       );
@@ -56,7 +64,11 @@ const participationController = {
 
   async deleteParticipation(req, res, next) {
     try {
-      const result = await participationService.deleteParticipation(Number(req.params.id), req.user);
+      const participationId = Number(req.params.id);
+      if (!Number.isInteger(participationId) || participationId <= 0) {
+        return errorResponse(res, 'Invalid participation ID.', 400);
+      }
+      const result = await participationService.deleteParticipation(participationId, req.user);
       return successResponse(res, result, 'Participation record deleted successfully.');
     } catch (err) {
       next(err);

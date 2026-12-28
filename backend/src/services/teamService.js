@@ -4,7 +4,8 @@ const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constan
 
 const teamService = {
   async createTeam(payload, creatorUser) {
-    if (creatorUser.role !== ROLES.STUDENT && creatorUser.role !== ROLES.ADMIN) {
+    const creatorRole = normalizeRole(creatorUser?.role);
+    if (creatorRole !== ROLES.STUDENT && creatorRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Only students can create collaborative teams.'),
         { statusCode: 403 }
@@ -29,7 +30,7 @@ const teamService = {
       if (!candidate.is_active) {
         throw Object.assign(new Error(`Cannot add member ${candidate.name}: Account is inactive.`), { statusCode: 400 });
       }
-      if (candidate.role !== ROLES.STUDENT) {
+      if (normalizeRole(candidate.role) !== ROLES.STUDENT) {
         throw Object.assign(
           new Error(`Cannot add user ${candidate.name}: Collaborators must be active students.`),
           { statusCode: 400 }

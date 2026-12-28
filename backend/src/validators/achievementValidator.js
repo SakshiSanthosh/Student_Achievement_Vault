@@ -1,7 +1,7 @@
 const { VALID_LEVELS, normalizeLevel } = require('../constants/levels');
 const { resolveCategoryId } = require('../constants/categories');
 
-// Student-editable allowlist for Pending achievements
+// Student-editable allowlist for Pending achievements & resubmissions
 const EDITABLE_FIELDS = Object.freeze([
   'title',
   'description',
@@ -29,6 +29,24 @@ const PROTECTED_FIELDS = Object.freeze([
   'name_match',
 ]);
 
+function validatePrizePosition(position, errors, { required = false } = {}) {
+  if (!position || typeof position !== 'string' || position.trim().length === 0) {
+    if (required) {
+      errors.push('Position/Prize is required (e.g., 1st Place, Winner, Runner Up).');
+    } else if (position !== undefined) {
+      errors.push('Position/Prize cannot be empty.');
+    }
+    return;
+  }
+
+  const posText = position.trim().toLowerCase();
+  const hasPrizeKeyword = /\b(1st|2nd|3rd|first|second|third|winner|runner|rank|prize|place|gold|silver|bronze|medal|award|champion|finalist|merit|distinction|honorable)\b/i.test(posText);
+  const isNonPrizeTerm = /\b(participation|participated|internship|intern|workshop|course|attended|attendance|completion)\b/i.test(posText);
+  if (isNonPrizeTerm && !hasPrizeKeyword) {
+    errors.push('Only prize or award achievements may be submitted (participation, internships, workshops, and courses are not eligible).');
+  }
+}
+
 function validateCreateAchievement(body) {
   const errors = [];
 
@@ -46,16 +64,7 @@ function validateCreateAchievement(body) {
     errors.push(`Level must be one of: ${VALID_LEVELS.join(', ')}.`);
   }
 
-  if (!body.position || typeof body.position !== 'string' || body.position.trim().length === 0) {
-    errors.push('Position/Prize is required (e.g., 1st Place, Winner, Runner Up).');
-  } else {
-    const posText = body.position.trim().toLowerCase();
-    const hasPrizeKeyword = /\b(1st|2nd|3rd|first|second|third|winner|runner|rank|prize|place|gold|silver|bronze|medal|award|champion|finalist|merit|distinction|honorable)\b/i.test(posText);
-    const isNonPrizeTerm = /\b(participation|participated|internship|intern|workshop|course|attended|attendance|completion)\b/i.test(posText);
-    if (isNonPrizeTerm && !hasPrizeKeyword) {
-      errors.push('Only prize or award achievements may be submitted (participation, internships, workshops, and courses are not eligible).');
-    }
-  }
+  validatePrizePosition(body.position, errors, { required: true });
 
   if (!body.achievement_date || isNaN(Date.parse(body.achievement_date))) {
     errors.push('Valid achievement date (YYYY-MM-DD) is required.');
@@ -68,7 +77,7 @@ function validateCreateAchievement(body) {
   return { errors, categoryId, normalizedLevel };
 }
 
-function validateUpdateAchievement(body) {
+function validateUpdateAchievement(body = {}) {
   const errors = [];
   const illegalFields = [];
 
@@ -82,8 +91,24 @@ function validateUpdateAchievement(body) {
     errors.push(`Modification of protected fields is prohibited: [${illegalFields.join(', ')}].`);
   }
 
+  if (body.title !== undefined && (typeof body.title !== 'string' || body.title.trim().length === 0)) {
+    errors.push('Event title/name cannot be empty.');
+  }
+
+  if (body.category !== undefined && !resolveCategoryId(body.category)) {
+    errors.push('A valid category is required (1: Technical, 2: Sports, 3: Cultural, 4: Academic, 5: Other).');
+  }
+
   if (body.level && !normalizeLevel(body.level)) {
     errors.push(`Level must be one of: ${VALID_LEVELS.join(', ')}.`);
+  }
+
+  if (body.position !== undefined) {
+    validatePrizePosition(body.position, errors, { required: false });
+  }
+
+  if (body.achievement_date !== undefined && body.achievement_date !== null && isNaN(Date.parse(body.achievement_date))) {
+    errors.push('Valid achievement date (YYYY-MM-DD) is required.');
   }
 
   return errors;

@@ -9,21 +9,28 @@ import {
   Briefcase,
   ShieldCheck,
   UserCheck,
-  UserX,
+  Building2,
   ArrowRight,
-  Plus,
+  RefreshCw,
 } from 'lucide-react';
 
 export const AdminDashboard = () => {
   const navigate = useNavigate();
   const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const list = await userService.getUsers();
       setUsers(Array.isArray(list) ? list : []);
-    } catch {
+    } catch (err) {
       setUsers([]);
+      setLoadError(err?.message || 'Unable to load institutional user directory.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -36,6 +43,7 @@ export const AdminDashboard = () => {
   const totalUsers = users.length;
   const students = users.filter(u => u.role === 'STUDENT').length;
   const faculty = users.filter(u => u.role === 'COORDINATOR').length;
+  const hods = users.filter(u => u.role === 'HOD').length;
   const admins = users.filter(u => u.role === 'ADMIN').length;
   const activeUsers = users.filter(u => u.is_active).length;
   const inactiveUsers = users.filter(u => !u.is_active).length;
@@ -72,8 +80,30 @@ export const AdminDashboard = () => {
         </div>
       </div>
 
+      {/* Loading / Error Feedback */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading institutional directory metrics ({totalUsers} loaded)...</span>
+        </div>
+      )}
+
       {/* Metrics Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5">
         <StatCard
           title="Student Accounts"
           value={students}
@@ -88,6 +118,14 @@ export const AdminDashboard = () => {
           subtitle="Verification coordinators"
           icon={Briefcase}
           variant="maroon"
+          onClick={() => navigate('/admin/manage-users')}
+        />
+        <StatCard
+          title="HODs"
+          value={hods}
+          subtitle="Department heads"
+          icon={Building2}
+          variant="blue"
           onClick={() => navigate('/admin/manage-users')}
         />
         <StatCard

@@ -8,6 +8,11 @@ import { exportToExcel, exportToPdf } from '../../utils/exportUtils';
 import { useToast } from '../../context/ToastContext';
 import { UserAvatar } from '../../components/common/UserAvatar';
 import {
+  getAchievementYearOptions,
+  getAchievementYearValue,
+  matchesAchievementYear,
+} from '../../utils/authSessionHelpers';
+import {
   Search,
   Filter,
   FileSpreadsheet,
@@ -19,6 +24,7 @@ import {
   Award,
   Users,
   Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react';
 
 export const AllRecordsPage = () => {
@@ -27,6 +33,8 @@ export const AllRecordsPage = () => {
   const [departments, setDepartments] = useState([]);
   const [categories, setCategories] = useState([]);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Filters
   const [search, setSearch] = useState('');
@@ -37,8 +45,11 @@ export const AllRecordsPage = () => {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [levelFilter, setLevelFilter] = useState('All');
   const [deptFilter, setDeptFilter] = useState('All');
+  const [yearFilter, setYearFilter] = useState('All');
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [achs, depts, cats] = await Promise.all([
         achievementService.getAchievements(),
@@ -49,7 +60,11 @@ export const AllRecordsPage = () => {
       setDepartments(Array.isArray(depts) ? depts : []);
       setCategories(Array.isArray(cats) ? cats : []);
     } catch (err) {
-      console.error('Failed to load records:', err);
+      const message = err?.message || 'Unable to load achievement records.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -58,6 +73,8 @@ export const AllRecordsPage = () => {
     window.addEventListener('vault_storage_update', loadData);
     return () => window.removeEventListener('vault_storage_update', loadData);
   }, []);
+
+  const availableYears = useMemo(() => getAchievementYearOptions(achievements), [achievements]);
 
   const filteredData = useMemo(() => {
     return achievements.filter((a) => {
@@ -105,10 +122,11 @@ export const AllRecordsPage = () => {
       const matchCategory = categoryFilter === 'All' || a.category === categoryFilter;
       const matchLevel = levelFilter === 'All' || a.level === levelFilter;
       const matchDept = deptFilter === 'All' || a.student_dept === deptFilter;
+      const matchYear = matchesAchievementYear(a, yearFilter);
 
-      return matchSearch && matchName && matchUsn && matchType && matchStatus && matchCategory && matchLevel && matchDept;
+      return matchSearch && matchName && matchUsn && matchType && matchStatus && matchCategory && matchLevel && matchDept && matchYear;
     });
-  }, [achievements, search, nameFilter, usnFilter, typeFilter, statusFilter, categoryFilter, levelFilter, deptFilter]);
+  }, [achievements, search, nameFilter, usnFilter, typeFilter, statusFilter, categoryFilter, levelFilter, deptFilter, yearFilter]);
 
   const hasActiveFilters = Boolean(
     search.trim() ||
@@ -118,7 +136,8 @@ export const AllRecordsPage = () => {
     statusFilter !== 'All' ||
     categoryFilter !== 'All' ||
     levelFilter !== 'All' ||
-    deptFilter !== 'All'
+    deptFilter !== 'All' ||
+    yearFilter !== 'All'
   );
 
   const handleClearAllFilters = () => {
@@ -130,6 +149,7 @@ export const AllRecordsPage = () => {
     setCategoryFilter('All');
     setLevelFilter('All');
     setDeptFilter('All');
+    setYearFilter('All');
   };
 
   const handleExportExcel = () => {
@@ -252,10 +272,20 @@ export const AllRecordsPage = () => {
       render: (row) => <span className="font-semibold text-maroon-700">{row.position}</span>,
     },
     {
+      header: 'Year',
+      key: 'achievement_year',
+      sortable: true,
+      render: (row) => (
+        <span className="text-slate-600 font-mono text-[11px] font-semibold">
+          {getAchievementYearValue(row)}
+        </span>
+      ),
+    },
+    {
       header: 'Date',
       key: 'achievement_date',
       sortable: true,
-      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date}</span>,
+      render: (row) => <span className="text-slate-500 font-mono text-[11px]">{row.achievement_date || 'Unknown'}</span>,
     },
     {
       header: 'Status',
@@ -313,6 +343,27 @@ export const AllRecordsPage = () => {
       </div>
 
       {/* Multi-Filters Bar */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading achievement records...</span>
+        </div>
+      )}
+
       <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Keyword Search */}
@@ -397,7 +448,6 @@ export const AllRecordsPage = () => {
             <option value="State">State</option>
             <option value="National">National</option>
             <option value="International">International</option>
-            <option value="Other">Other</option>
           </select>
 
           {/* Department */}
@@ -409,6 +459,19 @@ export const AllRecordsPage = () => {
             <option value="All">All Departments</option>
             {departments.map((d) => (
               <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+            ))}
+          </select>
+
+          {/* Achievement Year */}
+          <select
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            aria-label="Filter by achievement year"
+            className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-hidden"
+          >
+            <option value="All">All Years</option>
+            {availableYears.map((yr) => (
+              <option key={yr} value={yr}>{yr}</option>
             ))}
           </select>
         </div>
@@ -480,6 +543,14 @@ export const AllRecordsPage = () => {
               <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-slate-700">
                 Dept: {deptFilter}
                 <button type="button" onClick={() => setDeptFilter('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {yearFilter !== 'All' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 border border-slate-200 rounded-lg text-slate-700">
+                Year: {yearFilter}
+                <button type="button" onClick={() => setYearFilter('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                   <X className="w-3 h-3" />
                 </button>
               </span>
@@ -608,8 +679,10 @@ export const AllRecordsPage = () => {
                   <span className="font-semibold text-slate-800">{selectedRecord.level}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Event Date</span>
-                  <span className="font-semibold text-slate-800">{selectedRecord.achievement_date}</span>
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Event Date (Year)</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedRecord.achievement_date || 'Unknown'} ({getAchievementYearValue(selectedRecord)})
+                  </span>
                 </div>
               </div>
 

@@ -58,22 +58,47 @@ const userService = {
   },
 
   async createUser(userData, actorUser) {
-    if (actorUser.role !== ROLES.ADMIN) {
+    if (normalizeRole(actorUser?.role) !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: Only administrators can provision user accounts.'),
         { statusCode: 403 }
       );
     }
 
-    const normalizedRole = normalizeRole(userData.role) || ROLES.STUDENT;
+    if (!userData || typeof userData.name !== 'string' || !userData.name.trim()) {
+      throw Object.assign(new Error('Full name is required.'), { statusCode: 400 });
+    }
+    const normalizedEmail = typeof userData.email === 'string' ? userData.email.trim().toLowerCase() : '';
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw Object.assign(new Error('Valid institutional email address is required.'), { statusCode: 400 });
+    }
+
+    const normalizedRole = userData.role !== undefined ? normalizeRole(userData.role) : ROLES.STUDENT;
+    if (!normalizedRole) {
+      throw Object.assign(new Error(`Invalid role '${userData.role}'.`), { statusCode: 400 });
+    }
+
+    const deptId = userData.dept_id !== undefined ? Number(userData.dept_id) : 1;
+    if (!Number.isInteger(deptId) || deptId <= 0) {
+      throw Object.assign(new Error('Valid department ID is required.'), { statusCode: 400 });
+    }
+
+    let yearOfStudy = null;
+    if (userData.year_of_study !== undefined && userData.year_of_study !== null && userData.year_of_study !== '') {
+      const yr = Number(userData.year_of_study);
+      if (!Number.isInteger(yr) || yr < 1 || yr > 4) {
+        throw Object.assign(new Error('year_of_study must be an integer between 1 and 4.'), { statusCode: 400 });
+      }
+      yearOfStudy = yr;
+    }
 
     const payload = {
       name: userData.name.trim(),
-      email: userData.email.trim().toLowerCase(),
-      usn_or_emp_id: userData.usn_or_emp_id ? userData.usn_or_emp_id.trim().toUpperCase() : null,
+      email: normalizedEmail,
+      usn_or_emp_id: userData.usn_or_emp_id ? String(userData.usn_or_emp_id).trim().toUpperCase() : null,
       role: normalizedRole,
-      dept_id: Number(userData.dept_id) || 1,
-      year_of_study: userData.year_of_study ? Number(userData.year_of_study) : null,
+      dept_id: deptId,
+      year_of_study: yearOfStudy,
       photo_file_id: userData.photo_file_id || null,
       is_active: true,
       created_at: new Date().toISOString(),
@@ -83,18 +108,33 @@ const userService = {
   },
 
   async updateUser(userId, updates, actorUser) {
+    const actorRole = normalizeRole(actorUser?.role);
     // Permission check: Self-update or Admin
-    if (actorUser.user_id !== Number(userId) && actorUser.role !== ROLES.ADMIN) {
+    if (Number(actorUser?.user_id) !== Number(userId) && actorRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: You can only update your own profile.'),
         { statusCode: 403 }
       );
     }
 
-    const sanitized = { ...updates };
+    const sanitized = { ...(updates || {}) };
+    if (sanitized.name !== undefined) {
+      if (typeof sanitized.name !== 'string' || !sanitized.name.trim()) {
+        throw Object.assign(new Error('Name cannot be empty.'), { statusCode: 400 });
+      }
+      sanitized.name = sanitized.name.trim();
+    }
+
+    if (sanitized.year_of_study !== undefined && sanitized.year_of_study !== null && sanitized.year_of_study !== '') {
+      const yr = Number(sanitized.year_of_study);
+      if (!Number.isInteger(yr) || yr < 1 || yr > 4) {
+        throw Object.assign(new Error('year_of_study must be an integer between 1 and 4.'), { statusCode: 400 });
+      }
+      sanitized.year_of_study = yr;
+    }
 
     // Self-updates by non-admins are strictly restricted to safe profile fields
-    if (actorUser.role !== ROLES.ADMIN) {
+    if (actorRole !== ROLES.ADMIN) {
       const allowedSelfFields = ['name', 'photo_file_id', 'year_of_study'];
       for (const key of Object.keys(sanitized)) {
         if (!allowedSelfFields.includes(key)) {
@@ -116,8 +156,21 @@ const userService = {
           }
         }
       }
-    } else if (sanitized.role) {
-      sanitized.role = normalizeRole(sanitized.role) || sanitized.role;
+    } else {
+      if (sanitized.role !== undefined) {
+        const canonical = normalizeRole(sanitized.role);
+        if (!canonical) {
+          throw Object.assign(new Error(`Invalid role '${sanitized.role}'.`), { statusCode: 400 });
+        }
+        sanitized.role = canonical;
+      }
+      if (sanitized.dept_id !== undefined) {
+        const deptId = Number(sanitized.dept_id);
+        if (!Number.isInteger(deptId) || deptId <= 0) {
+          throw Object.assign(new Error('Valid department ID is required.'), { statusCode: 400 });
+        }
+        sanitized.dept_id = deptId;
+      }
     }
 
     const updated = await db.updateUser(userId, sanitized);
@@ -125,7 +178,7 @@ const userService = {
   },
 
   async toggleUserStatus(userId, actorUser) {
-    if (actorUser.role !== ROLES.ADMIN) {
+    if (normalizeRole(actorUser?.role) !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: Only administrators can toggle account activation status.'),
         { statusCode: 403 }

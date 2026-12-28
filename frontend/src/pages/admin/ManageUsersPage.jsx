@@ -17,6 +17,7 @@ import {
   X,
   Lock,
   Building2,
+  RefreshCw,
 } from 'lucide-react';
 
 export const ManageUsersPage = () => {
@@ -29,6 +30,8 @@ export const ManageUsersPage = () => {
   const [assigningCategory, setAssigningCategory] = useState(null);
   const [newDeptName, setNewDeptName] = useState('');
   const [savingDept, setSavingDept] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Filters
   const [search, setSearch] = useState('');
@@ -56,6 +59,8 @@ export const ManageUsersPage = () => {
   });
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [userList, deptList, assignments, eligible] = await Promise.all([
         userService.getUsers(),
@@ -70,7 +75,11 @@ export const ManageUsersPage = () => {
       setCoordAssignments(Array.isArray(assignments) ? assignments : []);
       setEligibleCoordinators(Array.isArray(eligible) ? eligible : []);
     } catch (err) {
-      toastError(err.message || 'Unable to load users.');
+      const message = err?.message || 'Unable to load users.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -377,6 +386,27 @@ export const ManageUsersPage = () => {
       </div>
 
       {/* Filters Bar */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading user directory and coordinator assignments...</span>
+        </div>
+      )}
+
       <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[220px]">
           <div className="relative">

@@ -308,6 +308,23 @@ const participationService = {
       }
     }
 
+    if (normalizedUpdates.participation_type === 'Individual') {
+      safeUpdates.team_id = null;
+    } else if (normalizedUpdates.participation_type === 'Team' && !existing.team_id) {
+      const memberIds = Array.isArray(normalizedUpdates.members)
+        ? normalizedUpdates.members.map((m) => (typeof m === 'object' && m ? (m.user_id || m.id) : m)).filter(Boolean)
+        : (normalizedUpdates.member_ids || []);
+      if (memberIds.length > 0) {
+        const teamRes = await teamService.createTeam({
+          team_name: (safeUpdates.team_name || existing.team_name || `${safeUpdates.event_name || existing.event_name} Team`).trim(),
+          member_ids: memberIds,
+        }, user);
+        if (teamRes.team?.team_id) {
+          safeUpdates.team_id = teamRes.team.team_id;
+        }
+      }
+    }
+
     const updated = await db.updateParticipation(participationId, safeUpdates);
     return await hydrateParticipationRecord(updated);
   },

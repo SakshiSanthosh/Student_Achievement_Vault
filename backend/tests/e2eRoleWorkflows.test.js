@@ -436,7 +436,7 @@ describe('Phase 4: End-to-End Role-Based Functional Workflows', () => {
       });
 
       await coordinatorController.assignCategory(req, res, next);
-      expect(res.statusCode).toBe(200);
+      expect(res.statusCode).toBe(201);
       expect(res.bodyData.success).toBe(true);
       expect(res.bodyData.data.coordinator_id).toBe(5);
     });

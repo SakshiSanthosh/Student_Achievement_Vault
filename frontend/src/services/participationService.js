@@ -82,6 +82,7 @@ export const participationService = {
       level: updates.level,
       participation_type: updates.participation_type,
       team_name: updates.participation_type === 'Team' ? (updates.team_name || '') : null,
+      ...(updates.participation_type === 'Team' && Array.isArray(updates.members) ? { members: updates.members } : {}),
       place: updates.place,
       description: updates.description,
       ...(certificateFileId ? { certificate_file_id: certificateFileId } : {}),

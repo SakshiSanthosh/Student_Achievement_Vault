@@ -249,74 +249,116 @@ const db = {
   // =========================================================================
   async getAchievements(filters = {}) {
     if (!client()) return [];
-    let query = client()
-      .from('achievements')
-      .select(`
-        achievement_id, student_id, category_id, title, description, level,
-        position, achievement_date, certificate_file_id, auto_filled,
-        extraction_confidence, name_match, status, submitted_at,
-        legacy_achievement_id, place, data_source, remarks, team_id,
-        organization_name, stage_photo_file_id
-      `);
+    const baseCols = `
+      achievement_id, student_id, category_id, title, description, level,
+      position, achievement_date, certificate_file_id, auto_filled,
+      extraction_confidence, name_match, status, submitted_at,
+      legacy_achievement_id, place, data_source, remarks, team_id,
+      organization_name, stage_photo_file_id
+    `;
+    const withYearAndTeamCols = `${baseCols}, achievement_year, teams(team_name)`;
 
-    if (filters.student_id) {
-      let teamIds = [];
-      try {
-        const { data: memberTeams, error: memberErr } = await client()
-          .from('team_members')
-          .select('team_id')
-          .eq('student_id', filters.student_id);
+    const normalizeAchievementRow = (row) => {
+      if (!row || typeof row !== 'object') return row;
+      const { teams: teamJoin, ...rest } = row;
+      return {
+        ...rest,
+        team_name: teamJoin?.team_name || rest.team_name || null,
+      };
+    };
 
-        if (!memberErr && Array.isArray(memberTeams) && memberTeams.length > 0) {
-          teamIds = memberTeams.map(m => m.team_id).filter(Boolean);
+    const executeList = async (selectCols, applyYearFilter = true) => {
+      let query = client().from('achievements').select(selectCols);
+
+      if (filters.student_id) {
+        let teamIds = [];
+        try {
+          const { data: memberTeams, error: memberErr } = await client()
+            .from('team_members')
+            .select('team_id')
+            .eq('student_id', filters.student_id);
+
+          if (!memberErr && Array.isArray(memberTeams) && memberTeams.length > 0) {
+            teamIds = memberTeams.map(m => m.team_id).filter(Boolean);
+          }
+        } catch (err) {
+          logger.warn('Failed to resolve team memberships in getAchievements:', err.message);
         }
-      } catch (err) {
-        logger.warn('Failed to resolve team memberships in getAchievements:', err.message);
+
+        if (teamIds.length > 0) {
+          query = query.or(`student_id.eq.${filters.student_id},team_id.in.(${teamIds.join(',')})`);
+        } else {
+          query = query.eq('student_id', filters.student_id);
+        }
+      } else if (filters.dept_id) {
+        const { data: deptUsers, error: deptErr } = await client()
+          .from('users')
+          .select('user_id')
+          .eq('dept_id', Number(filters.dept_id));
+
+        if (deptErr) {
+          logger.error('Error resolving department users in getAchievements', deptErr);
+          throw deptErr;
+        }
+
+        const deptUserIds = (deptUsers || []).map(u => u.user_id).filter(Boolean);
+        if (deptUserIds.length === 0) {
+          return { data: [], error: null };
+        }
+
+        // Scope department queries strictly to achievements owned by students of that department
+        query = query.in('student_id', deptUserIds);
       }
 
-      if (teamIds.length > 0) {
-        query = query.or(`student_id.eq.${filters.student_id},team_id.in.(${teamIds.join(',')})`);
-      } else {
-        query = query.eq('student_id', filters.student_id);
+      if (Array.isArray(filters.category_ids) && filters.category_ids.length > 0) {
+        query = query.in('category_id', filters.category_ids);
+      } else if (filters.category_id) {
+        query = query.eq('category_id', filters.category_id);
       }
-    } else if (filters.dept_id) {
-      const { data: deptUsers, error: deptErr } = await client()
-        .from('users')
-        .select('user_id')
-        .eq('dept_id', Number(filters.dept_id));
+      if (filters.status) query = query.eq('status', filters.status);
+      if (filters.level) query = query.eq('level', filters.level);
+      if (filters.team_id) query = query.eq('team_id', filters.team_id);
 
-      if (deptErr) {
-        logger.error('Error resolving department users in getAchievements', deptErr);
-        throw deptErr;
+      const rawYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
+      if (
+        applyYearFilter &&
+        rawYear !== undefined &&
+        rawYear !== null &&
+        String(rawYear).trim() !== '' &&
+        String(rawYear).trim().toLowerCase() !== 'all'
+      ) {
+        const yrText = String(rawYear).trim();
+        if (/^(unknown|null)$/i.test(yrText)) {
+          query = query.is('achievement_year', null);
+        } else if (/^\d{4}$/.test(yrText)) {
+          query = query.eq('achievement_year', Number(yrText));
+        }
       }
 
-      const deptUserIds = (deptUsers || []).map(u => u.user_id).filter(Boolean);
-      if (deptUserIds.length === 0) {
-        return [];
-      }
+      if (filters.limit) query = query.limit(Number(filters.limit));
+      if (filters.offset !== undefined) query = query.range(Number(filters.offset), Number(filters.offset) + (Number(filters.limit) || 50) - 1);
 
-      // Scope department queries strictly to achievements owned by students of that department
-      query = query.in('student_id', deptUserIds);
+      return await query.order('achievement_id', { ascending: false });
+    };
+
+    let { data, error } = await executeList(withYearAndTeamCols, true);
+    if (
+      error &&
+      (error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        error.code === 'PGRST200' ||
+        /achievement_year|teams/i.test(error.message || ''))
+    ) {
+      const retry = await executeList(baseCols, false);
+      data = retry.data;
+      error = retry.error;
     }
 
-    if (Array.isArray(filters.category_ids) && filters.category_ids.length > 0) {
-      query = query.in('category_id', filters.category_ids);
-    } else if (filters.category_id) {
-      query = query.eq('category_id', filters.category_id);
-    }
-    if (filters.status) query = query.eq('status', filters.status);
-    if (filters.level) query = query.eq('level', filters.level);
-    if (filters.team_id) query = query.eq('team_id', filters.team_id);
-
-    if (filters.limit) query = query.limit(Number(filters.limit));
-    if (filters.offset !== undefined) query = query.range(Number(filters.offset), Number(filters.offset) + (Number(filters.limit) || 50) - 1);
-
-    const { data, error } = await query.order('achievement_id', { ascending: false });
     if (error) {
       logger.error('Error fetching achievements', error);
       throw error;
     }
-    return data || [];
+    return (data || []).map(normalizeAchievementRow);
   },
 
   async findPotentialDuplicateAchievements(title, achievementDate) {
@@ -350,17 +392,32 @@ const db = {
 
   async getAchievementById(achievementId) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('achievements')
-      .select('*')
+      .select('*, teams(team_name)')
       .eq('achievement_id', achievementId)
       .maybeSingle();
+
+    if (error && (error.code === 'PGRST200' || /teams/i.test(error.message || ''))) {
+      const retry = await client()
+        .from('achievements')
+        .select('*')
+        .eq('achievement_id', achievementId)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error(`Error fetching achievement ${achievementId}`, error);
       throw error;
     }
-    return data;
+    if (!data) return null;
+    const { teams: teamJoin, ...rest } = data;
+    return {
+      ...rest,
+      team_name: teamJoin?.team_name || rest.team_name || null,
+    };
   },
 
   async createAchievement(payload) {
@@ -371,13 +428,13 @@ const db = {
       .select()
       .single();
 
-    // Fallback if live database does not yet have resubmission_of_id / resubmission_cycle columns
+    // Fallback if live database lacks optional newer columns (resubmission_* or achievement_year)
     if (
       error &&
-      (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes('resubmission_')) &&
-      ('resubmission_of_id' in payload || 'resubmission_cycle' in payload)
+      (error.code === '42703' || error.code === 'PGRST204' || /resubmission_|achievement_year/i.test(error.message || '')) &&
+      ('resubmission_of_id' in payload || 'resubmission_cycle' in payload || 'achievement_year' in payload)
     ) {
-      const { resubmission_of_id, resubmission_cycle, ...compatiblePayload } = payload;
+      const { resubmission_of_id, resubmission_cycle, achievement_year, ...compatiblePayload } = payload;
       const retry = await client()
         .from('achievements')
         .insert([compatiblePayload])
@@ -396,12 +453,31 @@ const db = {
 
   async updateAchievement(achievementId, updates) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('achievements')
       .update(updates)
       .eq('achievement_id', achievementId)
       .select()
       .single();
+
+    if (
+      error &&
+      (error.code === '42703' || error.code === 'PGRST204' || /achievement_year/i.test(error.message || '')) &&
+      'achievement_year' in updates
+    ) {
+      const { achievement_year, ...compatibleUpdates } = updates;
+      if (Object.keys(compatibleUpdates).length === 0) {
+        return await this.getAchievementById(achievementId);
+      }
+      const retry = await client()
+        .from('achievements')
+        .update(compatibleUpdates)
+        .eq('achievement_id', achievementId)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error(`Error updating achievement ${achievementId}`, error);

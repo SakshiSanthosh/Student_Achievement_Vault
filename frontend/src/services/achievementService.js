@@ -110,10 +110,14 @@ export const achievementService = {
 
     const payload = {
       title: updates.title,
+      ...(updates.category !== undefined ? { category: updates.category } : {}),
       level: updates.level,
       position: updates.position,
       achievement_date: updates.achievement_date,
       description: updates.description !== undefined ? updates.description : '',
+      ...(updates.type !== undefined ? { type: updates.type } : {}),
+      ...(updates.team_name !== undefined ? { team_name: updates.team_name } : {}),
+      ...(Array.isArray(updates.members) ? { members: updates.members } : {}),
       ...(certificateFileId ? { certificate_file_id: certificateFileId } : {}),
       ...(stagePhotoFileId ? { stage_photo_file_id: stagePhotoFileId } : {}),
     };
@@ -138,10 +142,14 @@ export const achievementService = {
 
     const payload = {
       title: updatedData.title,
+      ...(updatedData.category !== undefined ? { category: updatedData.category } : {}),
       level: updatedData.level,
       position: updatedData.position,
       achievement_date: updatedData.achievement_date,
       description: updatedData.description || '',
+      ...(updatedData.type !== undefined ? { type: updatedData.type } : {}),
+      ...(updatedData.team_name !== undefined ? { team_name: updatedData.team_name } : {}),
+      ...(Array.isArray(updatedData.members) ? { members: updatedData.members } : {}),
       ...(certificateFileId ? { certificate_file_id: certificateFileId } : {}),
       ...(stagePhotoFileId ? { stage_photo_file_id: stagePhotoFileId } : {}),
     };

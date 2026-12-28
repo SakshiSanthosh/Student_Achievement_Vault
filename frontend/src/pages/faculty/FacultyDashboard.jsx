@@ -17,7 +17,12 @@ import { achievementService } from '../../services/achievementService';
 import { posterService } from '../../services/posterService';
 import { userService } from '../../services/userService';
 import { useAuth } from '../../context/AuthContext';
-import { filterHodDepartmentAchievements } from '../../utils/authSessionHelpers';
+import {
+  filterHodDepartmentAchievements,
+  getAchievementYearOptions,
+  matchesAchievementYear,
+  buildAchievementYearChartData,
+} from '../../utils/authSessionHelpers';
 import { StatCard } from '../../components/common/StatCard';
 import {
   CheckSquare,
@@ -30,6 +35,8 @@ import {
   ArrowRight,
   TrendingUp,
   FolderOpen,
+  Calendar,
+  RefreshCw,
 } from 'lucide-react';
 
 const COLORS = ['#8B1A3A', '#D4AF37', '#0B2545', '#166534', '#78350F', '#6B21A8'];
@@ -43,8 +50,13 @@ export const FacultyDashboard = () => {
   const [achievements, setAchievements] = useState([]);
   const [posters, setPosters] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [selectedYear, setSelectedYear] = useState('All');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [achs, psts, depts] = await Promise.all([
         achievementService.getAchievements(),
@@ -55,7 +67,9 @@ export const FacultyDashboard = () => {
       setPosters(Array.isArray(psts) ? psts : []);
       setDepartments(Array.isArray(depts) ? depts : []);
     } catch (err) {
-      console.error('Failed to load faculty dashboard:', err);
+      setLoadError(err?.message || 'Unable to load dashboard analytics.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -70,36 +84,52 @@ export const FacultyDashboard = () => {
     [achievements, user, departments]
   );
 
-  const pending = scopedAchievements.filter(a => a.status === 'Pending').length;
-  const verified = scopedAchievements.filter(a => a.status === 'Verified').length;
-  const rejected = scopedAchievements.filter(a => a.status === 'Rejected').length;
-  const total = scopedAchievements.length;
+  const availableYears = React.useMemo(
+    () => getAchievementYearOptions(scopedAchievements),
+    [scopedAchievements]
+  );
+
+  const filteredAchievements = React.useMemo(
+    () => scopedAchievements.filter((a) => matchesAchievementYear(a, selectedYear)),
+    [scopedAchievements, selectedYear]
+  );
+
+  const pending = filteredAchievements.filter(a => a.status === 'Pending').length;
+  const verified = filteredAchievements.filter(a => a.status === 'Verified').length;
+  const rejected = filteredAchievements.filter(a => a.status === 'Rejected').length;
+  const total = filteredAchievements.length;
 
   // Category distribution for charts
   const categoryData = React.useMemo(() => {
     const counts = {};
-    scopedAchievements.forEach(a => {
+    filteredAchievements.forEach(a => {
       const cat = a.category || 'Other';
       counts[cat] = (counts[cat] || 0) + 1;
     });
     return Object.entries(counts).map(([name, value]) => ({ name, value }));
-  }, [scopedAchievements]);
+  }, [filteredAchievements]);
 
   // Level distribution
   const levelData = React.useMemo(() => {
     const counts = { College: 0, State: 0, National: 0, International: 0 };
-    scopedAchievements.forEach(a => {
+    filteredAchievements.forEach(a => {
       const lvl = a.level || 'Unspecified';
       if (counts[lvl] !== undefined) counts[lvl]++;
       else counts[lvl] = 1;
     });
     return Object.entries(counts).map(([name, count]) => ({ name, count }));
-  }, [scopedAchievements]);
+  }, [filteredAchievements]);
+
+  // Year distribution
+  const yearData = React.useMemo(
+    () => buildAchievementYearChartData(filteredAchievements),
+    [filteredAchievements]
+  );
 
   // Department distribution
   const departmentData = React.useMemo(() => {
     const counts = {};
-    scopedAchievements.forEach(a => {
+    filteredAchievements.forEach(a => {
       if (a.student_dept) {
         counts[a.student_dept] = (counts[a.student_dept] || 0) + 1;
       }
@@ -120,7 +150,7 @@ export const FacultyDashboard = () => {
         return { name, shortName, count };
       })
       .filter(item => item.count > 0);
-  }, [scopedAchievements]);
+  }, [filteredAchievements]);
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -172,6 +202,63 @@ export const FacultyDashboard = () => {
               </button>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Loading / Error Feedback */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+          <RefreshCw className="w-3.5 h-3.5 animate-spin text-maroon-700" />
+          <span>Loading dashboard analytics...</span>
+        </div>
+      )}
+
+      {/* Achievement Year Filter Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          <Calendar className="w-4 h-4 text-maroon-700" />
+          <span className="font-bold text-slate-800">Achievement Year Filter</span>
+          <span className="text-slate-400">•</span>
+          <span>
+            Showing <strong className="text-slate-900">{total}</strong> record{total === 1 ? '' : 's'}
+            {selectedYear !== 'All' ? ` for ${selectedYear}` : ' across all years'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            aria-label="Filter dashboard by achievement year"
+            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+          >
+            <option value="All">All Years</option>
+            {availableYears.map((yr) => (
+              <option key={yr} value={yr}>{yr}</option>
+            ))}
+          </select>
+          {selectedYear !== 'All' && (
+            <button
+              type="button"
+              onClick={() => setSelectedYear('All')}
+              className="px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+            >
+              Reset
+            </button>
+          )}
         </div>
       </div>
 
@@ -279,8 +366,42 @@ export const FacultyDashboard = () => {
           </div>
         </div>
 
+        {/* Achievements by Year Breakdown */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card">
+          <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-display">
+                Achievements by Year
+              </h3>
+              <p className="text-xs text-slate-500">
+                Breakdown by achievement year (2023–2026 and Unknown for NULL dates)
+              </p>
+            </div>
+            <Calendar className="w-4 h-4 text-maroon-700" />
+          </div>
+
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={yearData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="year" tick={{ fontSize: 11, fontWeight: 600, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  formatter={(val) => [`${val} Achievements`, 'Count']}
+                  contentStyle={{ borderRadius: '12px', fontSize: '12px', border: '1px solid #e2e8f0' }}
+                />
+                <Bar dataKey="count" fill="#8B1A3A" radius={[8, 8, 0, 0]}>
+                  {yearData.map((_, index) => (
+                    <Cell key={`year-cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
         {/* Achievements by Department Breakdown */}
-        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card lg:col-span-2">
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-card">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div>
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider font-display">

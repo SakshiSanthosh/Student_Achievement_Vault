@@ -34,7 +34,7 @@ const verificationController = {
         req.user,
         req.authToken
       );
-      successResponse(res, result, 200);
+      successResponse(res, result, result?.message || 'Verification decision recorded successfully.', 200);
     } catch (err) {
       next(err);
     }

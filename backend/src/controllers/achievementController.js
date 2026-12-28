@@ -5,11 +5,13 @@ const { successResponse, errorResponse } = require('../utils/response');
 const achievementController = {
   async getAchievements(req, res, next) {
     try {
+      const rawYear = req.query.achievement_year !== undefined ? req.query.achievement_year : req.query.year;
       const filters = {
         category_id: req.query.category_id ? Number(req.query.category_id) : undefined,
         status: req.query.status,
         level: req.query.level,
         student_id: req.query.student_id ? Number(req.query.student_id) : undefined,
+        ...(rawYear !== undefined && rawYear !== '' ? { achievement_year: rawYear } : {}),
       };
 
       const list = await achievementService.getAchievements(filters, req.user);
@@ -21,7 +23,11 @@ const achievementController = {
 
   async getAchievementById(req, res, next) {
     try {
-      const ach = await achievementService.getAchievementById(Number(req.params.id), req.user);
+      const achievementId = Number(req.params.id);
+      if (!Number.isInteger(achievementId) || achievementId <= 0) {
+        return errorResponse(res, 'Invalid achievement ID.', 400);
+      }
+      const ach = await achievementService.getAchievementById(achievementId, req.user);
       return successResponse(res, ach, 'Achievement fetched successfully.');
     } catch (err) {
       next(err);
@@ -44,8 +50,12 @@ const achievementController = {
 
   async updatePending(req, res, next) {
     try {
+      const achievementId = Number(req.params.id);
+      if (!Number.isInteger(achievementId) || achievementId <= 0) {
+        return errorResponse(res, 'Invalid achievement ID.', 400);
+      }
       const updated = await achievementService.updatePendingAchievement(
-        Number(req.params.id),
+        achievementId,
         req.body,
         req.user
       );
@@ -57,8 +67,12 @@ const achievementController = {
 
   async resubmit(req, res, next) {
     try {
+      const achievementId = Number(req.params.id);
+      if (!Number.isInteger(achievementId) || achievementId <= 0) {
+        return errorResponse(res, 'Invalid achievement ID.', 400);
+      }
       const resubmitted = await achievementService.resubmitAchievement(
-        Number(req.params.id),
+        achievementId,
         req.body,
         req.user
       );

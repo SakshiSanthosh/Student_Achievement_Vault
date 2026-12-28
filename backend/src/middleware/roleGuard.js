@@ -14,7 +14,7 @@ function requireRole(allowedRoles) {
       return errorResponse(res, 'Authentication required before role verification.', 401);
     }
 
-    if (!req.user.is_active && req.user.approval_status !== 'Pending') {
+    if (!req.user.is_active) {
       return errorResponse(res, 'User account is deactivated.', 403);
     }
 
@@ -52,7 +52,7 @@ function requireActiveUser(req, res, next) {
   if (!req.user) {
     return errorResponse(res, 'Authentication required.', 401);
   }
-  if (!req.user.is_active && req.user.approval_status !== 'Pending') {
+  if (!req.user.is_active) {
     return errorResponse(res, 'Account is inactive. Operation blocked.', 403);
   }
   if (normalizeRole(req.user.role) === ROLES.FACULTY) {

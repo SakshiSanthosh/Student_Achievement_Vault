@@ -22,6 +22,7 @@ import {
   Eye,
   Users,
   Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react';
 
 export const PendingVerificationsPage = () => {
@@ -42,8 +43,12 @@ export const PendingVerificationsPage = () => {
     decision: null, // 'Verified' | 'Rejected'
   });
   const [isProcessing, setIsProcessing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
     try {
       const [list, depts] = await Promise.all([
         achievementService.getAchievements({ status: 'Pending' }),
@@ -52,7 +57,11 @@ export const PendingVerificationsPage = () => {
       setPendingList(Array.isArray(list) ? list : []);
       setDepartments(Array.isArray(depts) ? depts : []);
     } catch (err) {
-      toastError(err.message || 'Unable to load pending verifications.');
+      const message = err?.message || 'Unable to load pending verifications.';
+      setLoadError(message);
+      toastError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -149,7 +158,26 @@ export const PendingVerificationsPage = () => {
       </div>
 
       {/* Main Queue Table */}
-      {filteredPendingList.length === 0 ? (
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="p-8 rounded-3xl bg-white border border-slate-200 text-xs text-slate-600 flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-maroon-700" />
+          <span>Loading pending verifications...</span>
+        </div>
+      ) : filteredPendingList.length === 0 ? (
         <EmptyState
           icon={CheckSquare}
           title="All Verifications Complete!"
@@ -248,7 +276,7 @@ export const PendingVerificationsPage = () => {
                     </td>
 
                     <td className="py-3.5 px-4 text-slate-500">
-                      {item.achievement_date}
+                      {item.achievement_date || 'Unknown'}
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
@@ -382,7 +410,7 @@ export const PendingVerificationsPage = () => {
                     </div>
                     <div>
                       <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Event Date</span>
-                      <span className="font-semibold text-slate-800">{selectedRecord.achievement_date}</span>
+                      <span className="font-semibold text-slate-800">{selectedRecord.achievement_date || 'Unknown'}</span>
                     </div>
                   </div>
 

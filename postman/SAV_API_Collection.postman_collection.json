@@ -400,7 +400,7 @@
                 "exec": [
                   "if (pm.response.code === 200 || pm.response.code === 201) {",
                   "  var d = pm.response.json().data;",
-                  "  if (d && d.file_id) pm.environment.set('fileId', d.file_id);",
+                  "  if (d && (d.fileId || d.file_id)) pm.environment.set('fileId', d.fileId || d.file_id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -436,7 +436,7 @@
                 "exec": [
                   "if (pm.response.code === 200 || pm.response.code === 201) {",
                   "  var d = pm.response.json().data;",
-                  "  if (d && d.file_id) pm.environment.set('fileId', d.file_id);",
+                  "  if (d && (d.fileId || d.file_id)) pm.environment.set('fileId', d.fileId || d.file_id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -545,9 +545,13 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/achievements",
+              "raw": "{{baseUrl}}/api/v1/achievements?achievement_year=2025",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "achievements"]
+              "path": ["api", "v1", "achievements"],
+              "query": [
+                { "key": "achievement_year", "value": "2025", "disabled": true },
+                { "key": "status", "value": "Verified", "disabled": true }
+              ]
             }
           }
         },
@@ -574,9 +578,13 @@
               "raw": "{\n  \"title\": \"Smart India Hackathon Winner\",\n  \"category\": \"Technical\",\n  \"level\": \"National\",\n  \"position\": \"1st Place\",\n  \"achievement_date\": \"2026-02-15\",\n  \"description\": \"Secured first place in hardware track.\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/achievements",
+              "raw": "{{baseUrl}}/api/v1/achievements?achievement_year=2025",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "achievements"]
+              "path": ["api", "v1", "achievements"],
+              "query": [
+                { "key": "achievement_year", "value": "2025", "disabled": true },
+                { "key": "status", "value": "Verified", "disabled": true }
+              ]
             }
           }
         },
@@ -590,9 +598,13 @@
               "raw": "{\n  \"title\": \"National Robotics Challenge\",\n  \"category\": \"Technical\",\n  \"level\": \"National\",\n  \"position\": \"Winner\",\n  \"achievement_date\": \"2026-03-01\",\n  \"type\": \"Team\",\n  \"team_name\": \"SMVITM Bots\",\n  \"member_ids\": [{{studentUserId}}, {{teammateUserId}}],\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/achievements",
+              "raw": "{{baseUrl}}/api/v1/achievements?achievement_year=2025",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "achievements"]
+              "path": ["api", "v1", "achievements"],
+              "query": [
+                { "key": "achievement_year", "value": "2025", "disabled": true },
+                { "key": "status", "value": "Verified", "disabled": true }
+              ]
             }
           }
         },
@@ -617,9 +629,13 @@
               "raw": "{\n  \"title\": \"Cloud Workshop\",\n  \"category\": \"Technical\",\n  \"level\": \"College\",\n  \"position\": \"Participation\",\n  \"achievement_date\": \"2026-03-05\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
             },
             "url": {
-              "raw": "{{baseUrl}}/api/v1/achievements",
+              "raw": "{{baseUrl}}/api/v1/achievements?achievement_year=2025",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "achievements"]
+              "path": ["api", "v1", "achievements"],
+              "query": [
+                { "key": "achievement_year", "value": "2025", "disabled": true },
+                { "key": "status", "value": "Verified", "disabled": true }
+              ]
             }
           }
         },
@@ -1117,7 +1133,10 @@
             "url": {
               "raw": "{{baseUrl}}/api/v1/reports/dashboard",
               "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "reports", "dashboard"]
+              "path": ["api", "v1", "reports", "dashboard"],
+              "query": [
+                { "key": "achievement_year", "value": "2025", "disabled": true }
+              ]
             }
           }
         },
@@ -1128,7 +1147,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"format\": \"PDF\",\n  \"report_type\": \"PDF_EXPORT\",\n  \"filters_used\": { \"status\": \"Verified\" }\n}"
+              "raw": "{\n  \"format\": \"PDF\",\n  \"report_type\": \"PDF_EXPORT\",\n  \"record_count\": 12,\n  \"filters_used\": { \"status\": \"Verified\", \"year\": \"2025\", \"record_count\": 12 }\n}"
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/reports/log",
@@ -1287,6 +1306,92 @@
               "raw": "{{baseUrl}}/api/v1/users/{{studentUserId}}/status",
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "users", "{{studentUserId}}", "status"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "09. Student Participations (Direct Save — No Verification Queue)",
+      "item": [
+        {
+          "name": "List Own Participations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/participations",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "participations"]
+            }
+          }
+        },
+        {
+          "name": "Submit Participation Record (Student)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Participation created 201', function () { pm.response.to.have.status(201); });",
+                  "var pid = pm.response.json().data && pm.response.json().data.participation_id;",
+                  "if (pid) pm.environment.set('participationId', pid);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_name\": \"AI Innovation Workshop 2026\",\n  \"category\": \"Technical\",\n  \"level\": \"State\",\n  \"event_date\": \"2026-02-20\",\n  \"organizer_name\": \"SMVITM Bantakal\",\n  \"place\": \"Bantakal, Udupi\",\n  \"description\": \"Attended hands-on technical workshop.\",\n  \"certificate_file_id\": \"{{fileId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/participations",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "participations"]
+            }
+          }
+        },
+        {
+          "name": "Get Participation By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/participations/{{participationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "participations", "{{participationId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Participation Record",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organizer_name\": \"SMVITM Dept. of AI-DS\",\n  \"description\": \"Updated participation details.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/participations/{{participationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "participations", "{{participationId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Participation Record",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/participations/{{participationId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "participations", "{{participationId}}"]
             }
           }
         }

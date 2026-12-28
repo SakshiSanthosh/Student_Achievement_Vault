@@ -5,6 +5,7 @@ import {
   isSessionExpired,
   isValidInstitutionalEmail,
   REGISTRATION_SUCCESS_MESSAGE,
+  sanitizeImageUrl,
 } from '../utils/authSessionHelpers';
 
 let authTransitionCount = 0;
@@ -53,6 +54,7 @@ export const authService = {
         setAuthToken(refreshData.session.access_token);
         return refreshData.session;
       }
+      setAuthToken(session.access_token);
       return session;
     } catch (err) {
       clearAuthToken();
@@ -150,9 +152,13 @@ export const authService = {
         throw new Error('Access denied: Faculty accounts do not have application access.');
       }
 
+      const resolvedDepartment = profile.department || profile.dept_name || null;
       const normalizedUser = {
         ...profile,
         role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
+        department: resolvedDepartment,
+        dept_name: profile.dept_name || resolvedDepartment,
+        photo_url: sanitizeImageUrl(profile.photo_url),
       };
 
       saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
@@ -307,9 +313,13 @@ export const authService = {
         return null;
       }
 
+      const resolvedDepartment = profile.department || profile.dept_name || null;
       const normalizedUser = {
         ...profile,
         role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
+        department: resolvedDepartment,
+        dept_name: profile.dept_name || resolvedDepartment,
+        photo_url: sanitizeImageUrl(profile.photo_url),
       };
       saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
       return normalizedUser;

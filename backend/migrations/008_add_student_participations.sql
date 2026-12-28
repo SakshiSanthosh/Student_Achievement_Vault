@@ -14,6 +14,14 @@
 
 BEGIN;
 
+DO $$
+BEGIN
+    IF to_regprocedure('public.get_current_users_rls_context()') IS NULL THEN
+        RAISE EXCEPTION 'Prerequisite missing: public.get_current_users_rls_context() was not found. Apply Migration 006 or 007 before running Migration 008.';
+    END IF;
+END;
+$$;
+
 CREATE TABLE IF NOT EXISTS public.participations (
     participation_id SERIAL PRIMARY KEY,
     student_id INTEGER NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
@@ -100,5 +108,11 @@ WITH CHECK (
           AND COALESCE(ctx.is_active, false) = true
     )
 );
+
+REVOKE ALL ON TABLE public.participations FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.participations TO authenticated;
+
+REVOKE ALL ON SEQUENCE public.participations_participation_id_seq FROM PUBLIC, anon;
+GRANT USAGE, SELECT ON SEQUENCE public.participations_participation_id_seq TO authenticated;
 
 COMMIT;

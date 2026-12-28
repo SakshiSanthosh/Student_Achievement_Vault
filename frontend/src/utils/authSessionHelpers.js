@@ -161,3 +161,24 @@ export function filterHodDepartmentAchievements(achievements, user, departments 
     return false;
   });
 }
+
+/**
+ * Ensures raw internal storage references (`sb:...`) are never passed directly to <img> tags.
+ */
+export function sanitizeImageUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('sb:')) {
+    return null;
+  }
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/api/') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  return null;
+}

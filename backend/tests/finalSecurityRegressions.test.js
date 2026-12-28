@@ -603,7 +603,7 @@ describe('Final Security & Architecture Regression Suite', () => {
     });
 
     test('SQL migrations 001-004 preserve existing records and uphold security invariants', () => {
-      const stripComments = (sql) => sql.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n');
+      const stripComments = (sql) => sql.split(/\r?\n/).map((line) => line.replace(/--.*$/, '')).join('\n');
       const migrationsDir = path.join(__dirname, '..', 'migrations');
       const m001Raw = fs.readFileSync(path.join(migrationsDir, '001_create_decide_achievement_verification_rpc.sql'), 'utf8');
       const m002Raw = fs.readFileSync(path.join(migrationsDir, '002_add_duplicate_prevention_index.sql'), 'utf8');
@@ -787,7 +787,7 @@ describe('Final Security & Architecture Regression Suite', () => {
     });
 
     test('Migration 005 consolidates strict private storage & poster RLS policies safely without anon access or ALTER TABLE', () => {
-      const stripComments = (sql) => sql.split('\n').map((line) => line.replace(/--.*$/, '')).join('\n');
+      const stripComments = (sql) => sql.split(/\r?\n/).map((line) => line.replace(/--.*$/, '')).join('\n');
       const m005Raw = fs.readFileSync(
         path.join(__dirname, '..', 'migrations', '005_consolidate_storage_and_poster_policies.sql'),
         'utf8'

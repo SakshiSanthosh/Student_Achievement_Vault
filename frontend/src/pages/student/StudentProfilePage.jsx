@@ -126,7 +126,7 @@ export const StudentProfilePage = () => {
           <div className="w-full mt-6 pt-5 border-t border-slate-100 text-left space-y-3 text-xs">
             <div>
               <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Department</span>
-              <span className="font-semibold text-slate-800">{user?.department}</span>
+              <span className="font-semibold text-slate-800">{user?.department || user?.dept_name || '—'}</span>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Institutional Email</span>

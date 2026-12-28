@@ -1,5 +1,6 @@
 import { STORAGE_KEYS, getFromStorage, saveToStorage } from './storage';
 import { apiClient } from './apiClient';
+import { sanitizeImageUrl } from '../utils/authSessionHelpers';
 
 function notifyUpdate() {
   window.dispatchEvent(new CustomEvent('vault_storage_update', { detail: { key: 'API_SYNC' } }));
@@ -7,10 +8,13 @@ function notifyUpdate() {
 
 function normalizeUser(u) {
   if (!u) return u;
+  const resolvedDepartment = u.department || u.dept_name || null;
   return {
     ...u,
     role: u.role ? String(u.role).toUpperCase() : 'STUDENT',
-    photo_url: u.photo_url || u.photo_file_id || null,
+    department: resolvedDepartment,
+    dept_name: u.dept_name || resolvedDepartment,
+    photo_url: sanitizeImageUrl(u.photo_url),
   };
 }
 

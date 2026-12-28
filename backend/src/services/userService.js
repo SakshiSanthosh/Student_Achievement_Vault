@@ -1,28 +1,13 @@
 const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
 const { ROLES, normalizeRole } = require('../constants/roles');
-
-async function attachPhotoUrl(user) {
-  if (!user) return user;
-  let resolved = null;
-  if (user.photo_file_id && storageService?.resolveAccessibleUrl) {
-    try {
-      resolved = await storageService.resolveAccessibleUrl(user.photo_file_id, 3600);
-    } catch {
-      resolved = null;
-    }
-  }
-  return {
-    ...user,
-    photo_url: resolved || user.photo_url || null,
-  };
-}
+const { enrichUserProfile, enrichUsersList } = require('../utils/userEnrichment');
 
 const userService = {
   async getUsers(filters = {}) {
     const list = await db.getUsers(filters);
     if (!Array.isArray(list)) return [];
-    return await Promise.all(list.map(attachPhotoUrl));
+    return await enrichUsersList(list);
   },
 
   async getUserById(userId, actorUser = null) {
@@ -69,7 +54,7 @@ const userService = {
       }
     }
 
-    return await attachPhotoUrl(user);
+    return await enrichUserProfile(user);
   },
 
   async createUser(userData, actorUser) {
@@ -136,7 +121,7 @@ const userService = {
     }
 
     const updated = await db.updateUser(userId, sanitized);
-    return await attachPhotoUrl(updated);
+    return await enrichUserProfile(updated);
   },
 
   async toggleUserStatus(userId, actorUser) {

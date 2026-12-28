@@ -6,6 +6,8 @@ const client = () => supabaseAdmin || supabase;
 
 const USER_BASE_COLUMNS = 'user_id, auth_id, usn_or_emp_id, name, email, role, dept_id, year_of_study, photo_file_id, is_active, created_at, legacy_student_id';
 const USER_FULL_COLUMNS = `${USER_BASE_COLUMNS}, approval_status, approved_by, approved_at, rejection_reason`;
+const USER_WITH_DEPT_BASE_COLUMNS = `${USER_BASE_COLUMNS}, departments(dept_id, dept_name)`;
+const USER_WITH_DEPT_FULL_COLUMNS = `${USER_FULL_COLUMNS}, departments(dept_id, dept_name)`;
 
 function isMissingApprovalColumnError(error) {
   return Boolean(
@@ -15,121 +17,115 @@ function isMissingApprovalColumnError(error) {
   );
 }
 
+function isMissingDepartmentJoinError(error) {
+  return Boolean(
+    error &&
+    (error.code === 'PGRST200' ||
+      /could not find a relationship.*departments|departments/i.test(error.message || ''))
+  );
+}
+
+function normalizeUserDepartmentRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { departments: deptJoin, ...rest } = row;
+  const deptName = deptJoin?.dept_name || rest.dept_name || rest.department || null;
+  return {
+    ...rest,
+    dept_name: deptName,
+    department: deptName,
+  };
+}
+
+async function runUserSelectWithFallbacks(executeQuery) {
+  let res = await executeQuery(USER_WITH_DEPT_FULL_COLUMNS, true);
+  if (isMissingApprovalColumnError(res.error)) {
+    res = await executeQuery(USER_WITH_DEPT_BASE_COLUMNS, false);
+  }
+  if (isMissingDepartmentJoinError(res.error)) {
+    res = await executeQuery(USER_FULL_COLUMNS, true);
+    if (isMissingApprovalColumnError(res.error)) {
+      res = await executeQuery(USER_BASE_COLUMNS, false);
+    }
+  }
+  return res;
+}
+
 const db = {
   // =========================================================================
   // USERS
   // =========================================================================
   async getUserByAuthId(authId) {
     if (!client()) return null;
-    let { data, error } = await client()
-      .from('users')
-      .select(USER_FULL_COLUMNS)
-      .eq('auth_id', authId)
-      .maybeSingle();
-
-    if (isMissingApprovalColumnError(error)) {
-      const retry = await client().from('users').select(USER_BASE_COLUMNS).eq('auth_id', authId).maybeSingle();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await runUserSelectWithFallbacks((cols) =>
+      client().from('users').select(cols).eq('auth_id', authId).maybeSingle()
+    );
 
     if (error) {
       logger.error('Error fetching user by auth_id', error);
       throw error;
     }
-    return data;
+    return normalizeUserDepartmentRow(data);
   },
 
   async getUserByEmail(email) {
     if (!client()) return null;
     const normalized = email.trim().toLowerCase();
-    let { data, error } = await client()
-      .from('users')
-      .select(USER_FULL_COLUMNS)
-      .ilike('email', normalized)
-      .maybeSingle();
-
-    if (isMissingApprovalColumnError(error)) {
-      const retry = await client().from('users').select(USER_BASE_COLUMNS).ilike('email', normalized).maybeSingle();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await runUserSelectWithFallbacks((cols) =>
+      client().from('users').select(cols).ilike('email', normalized).maybeSingle()
+    );
 
     if (error) {
       logger.error('Error fetching user by email', error);
       throw error;
     }
-    return data;
+    return normalizeUserDepartmentRow(data);
   },
 
   async getUserByUsn(usn) {
     if (!client()) return null;
     const normalized = usn.trim().toUpperCase();
-    let { data, error } = await client()
-      .from('users')
-      .select(USER_FULL_COLUMNS)
-      .ilike('usn_or_emp_id', normalized)
-      .maybeSingle();
-
-    if (isMissingApprovalColumnError(error)) {
-      const retry = await client().from('users').select(USER_BASE_COLUMNS).ilike('usn_or_emp_id', normalized).maybeSingle();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await runUserSelectWithFallbacks((cols) =>
+      client().from('users').select(cols).ilike('usn_or_emp_id', normalized).maybeSingle()
+    );
 
     if (error) {
       logger.error('Error fetching user by usn', error);
       throw error;
     }
-    return data;
+    return normalizeUserDepartmentRow(data);
   },
 
   async getUserById(userId) {
     if (!client()) return null;
-    let { data, error } = await client()
-      .from('users')
-      .select(USER_FULL_COLUMNS)
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    if (isMissingApprovalColumnError(error)) {
-      const retry = await client().from('users').select(USER_BASE_COLUMNS).eq('user_id', userId).maybeSingle();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await runUserSelectWithFallbacks((cols) =>
+      client().from('users').select(cols).eq('user_id', userId).maybeSingle()
+    );
 
     if (error) {
       logger.error('Error fetching user by user_id', error);
       throw error;
     }
-    return data;
+    return normalizeUserDepartmentRow(data);
   },
 
   async getUsers(filters = {}) {
     if (!client()) return [];
-    const runQuery = async (cols) => {
+    const { data, error } = await runUserSelectWithFallbacks(async (cols, supportsApprovalStatus) => {
       let query = client().from('users').select(cols);
       if (filters.role) query = query.eq('role', filters.role);
       if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
       if (filters.dept_id) query = query.eq('dept_id', filters.dept_id);
-      if (filters.approval_status && cols === USER_FULL_COLUMNS) {
+      if (filters.approval_status && supportsApprovalStatus) {
         query = query.eq('approval_status', filters.approval_status);
       }
       return await query.order('user_id', { ascending: true });
-    };
-
-    let { data, error } = await runQuery(USER_FULL_COLUMNS);
-    if (isMissingApprovalColumnError(error)) {
-      const retry = await runQuery(USER_BASE_COLUMNS);
-      data = retry.data;
-      error = retry.error;
-    }
+    });
 
     if (error) {
       logger.error('Error listing users', error);
       throw error;
     }
-    return data || [];
+    return (data || []).map(normalizeUserDepartmentRow);
   },
 
   async createUser(userData) {

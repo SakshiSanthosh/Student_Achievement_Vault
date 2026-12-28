@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
+import { setAuthToken, clearAuthToken } from '../services/apiClient';
 import { supabase } from '../services/supabaseClient';
-import { STORAGE_KEYS } from '../services/storage';
+import { STORAGE_KEYS, saveToStorage } from '../services/storage';
 
 const AuthContext = createContext(null);
 
@@ -36,12 +37,29 @@ export const AuthProvider = ({ children }) => {
         return;
       }
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session) {
+      if (event === 'INITIAL_SESSION') {
+        if (session?.access_token) {
+          setAuthToken(session.access_token);
+        } else {
+          clearAuthToken();
+          saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+          if (isMounted) setUser(null);
+        }
+        return;
+      }
+
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+        setAuthToken(session.access_token);
+        if (event === 'TOKEN_REFRESHED') {
+          return;
+        }
         const restored = await authService.restoreSession();
         if (isMounted) {
           setUser(restored || null);
         }
       } else if (event === 'SIGNED_OUT') {
+        clearAuthToken();
+        saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
         if (isMounted) {
           setUser(null);
         }

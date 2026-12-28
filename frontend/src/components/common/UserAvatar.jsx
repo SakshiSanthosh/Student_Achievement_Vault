@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { sanitizeImageUrl } from '../../utils/authSessionHelpers';
 
 function getInitials(name = '') {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -14,13 +15,14 @@ export const UserAvatar = ({
   className = 'w-9 h-9 rounded-full',
   fallbackClassName = 'bg-maroon-100 text-maroon-800 text-xs font-bold',
 }) => {
+  const safeSrc = sanitizeImageUrl(src);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
-  }, [src]);
+  }, [safeSrc]);
 
-  if (!src || failed) {
+  if (!safeSrc || failed) {
     return (
       <div
         className={`${className} ${fallbackClassName} flex items-center justify-center select-none shrink-0`}
@@ -34,7 +36,7 @@ export const UserAvatar = ({
 
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt={alt || name || 'User avatar'}
       onError={() => setFailed(true)}
       className={`${className} object-cover shrink-0`}

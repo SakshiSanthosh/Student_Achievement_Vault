@@ -27,3 +27,7 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Temporary local demo manifests and generated presenter credentials
+backend/scripts/.demo-*
+*.local.json

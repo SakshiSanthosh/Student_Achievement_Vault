@@ -4,8 +4,13 @@
  * Handles JWT token injection, response normalization, and error handling.
  */
 
+import { supabase } from './supabaseClient';
+import { STORAGE_KEYS, saveToStorage } from './storage';
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api/v1';
 const TOKEN_KEY = 'smvitm_vault_auth_token';
+
+let activeRefreshPromise = null;
 
 export const getAuthToken = () => {
   return localStorage.getItem(TOKEN_KEY) || null;
@@ -23,6 +28,54 @@ export const clearAuthToken = () => {
   localStorage.removeItem(TOKEN_KEY);
 };
 
+async function resolveBearerToken(explicitHeaders = {}) {
+  const existingAuth = explicitHeaders.Authorization || explicitHeaders.authorization;
+  if (existingAuth) {
+    return existingAuth;
+  }
+
+  try {
+    const { data } = await supabase.auth.getSession();
+    const sessionToken = data?.session?.access_token;
+    if (sessionToken) {
+      if (getAuthToken() !== sessionToken) {
+        setAuthToken(sessionToken);
+      }
+      return `Bearer ${sessionToken}`;
+    }
+  } catch {
+    // Fall back to cached token if Supabase client lookup fails unexpectedly
+  }
+
+  const cachedToken = getAuthToken();
+  return cachedToken ? `Bearer ${cachedToken}` : null;
+}
+
+async function refreshSessionTokenOnce() {
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = supabase.auth
+      .refreshSession()
+      .then(({ data, error }) => {
+        const refreshedToken = !error ? data?.session?.access_token || null : null;
+        if (refreshedToken) {
+          setAuthToken(refreshedToken);
+          return refreshedToken;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        activeRefreshPromise = null;
+      });
+  }
+  return activeRefreshPromise;
+}
+
+function invalidateClientSession() {
+  clearAuthToken();
+  saveToStorage(STORAGE_KEYS.CURRENT_USER, null);
+}
+
 export class ApiError extends Error {
   constructor(message, status = 500, data = null) {
     super(message);
@@ -37,16 +90,17 @@ export class ApiError extends Error {
  * Universal request handler
  */
 async function request(endpoint, options = {}) {
-  const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const token = getAuthToken();
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${API_BASE_URL}${normalizedEndpoint}`;
+  const authHeader = await resolveBearerToken(options.headers);
 
   const headers = {
     Accept: 'application/json',
     ...(options.headers || {}),
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  if (authHeader) {
+    headers['Authorization'] = authHeader;
   }
 
   let body = options.body;
@@ -78,8 +132,27 @@ async function request(endpoint, options = {}) {
         ? (typeof data.error === 'string' ? data.error : (data.error.message || 'Request failed'))
         : (typeof data === 'object' && data?.message ? data.message : `HTTP ${res.status}: ${res.statusText}`);
 
-      if (res.status === 401 && !options.skipAuthClear && /invalid or expired session token/i.test(errorMsg)) {
-        clearAuthToken();
+      const isAuthCredentialEndpoint =
+        normalizedEndpoint.startsWith('/auth/login') ||
+        normalizedEndpoint.startsWith('/auth/change-password');
+
+      if (res.status === 401 && !isAuthCredentialEndpoint) {
+        if (!options._retried && !options.skipAuthRefresh) {
+          const refreshedToken = await refreshSessionTokenOnce();
+          if (refreshedToken) {
+            return await request(endpoint, {
+              ...options,
+              _retried: true,
+              headers: {
+                ...(options.headers || {}),
+                Authorization: `Bearer ${refreshedToken}`,
+              },
+            });
+          }
+        }
+        if (!options.skipAuthClear) {
+          invalidateClientSession();
+        }
       }
 
       throw new ApiError(errorMsg, res.status, data);

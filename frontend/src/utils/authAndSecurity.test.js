@@ -11,6 +11,7 @@ import {
   mapResendErrorMessage,
   getRemainingCooldownSeconds,
   filterHodDepartmentAchievements,
+  sanitizeImageUrl,
 } from './authSessionHelpers.js';
 
 const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
@@ -140,5 +141,17 @@ describe('Frontend Institutional Validation & Viewer Regression Suite', () => {
       departments
     );
     assert.equal(adminResult.length, 3);
+  });
+
+  test('sanitizeImageUrl blocks raw sb: storage refs and invalid paths while preserving signed URLs', () => {
+    assert.equal(sanitizeImageUrl('sb:profile-photos/students/profile_54.png'), null);
+    assert.equal(sanitizeImageUrl('students/profile_54.png'), null);
+    assert.equal(sanitizeImageUrl(''), null);
+    assert.equal(sanitizeImageUrl(null), null);
+
+    const signed = 'https://iboexijwarrrtaksmcaq.supabase.co/storage/v1/object/sign/profile-photos/students/profile_54.png?token=abc';
+    assert.equal(sanitizeImageUrl(signed), signed);
+    assert.equal(sanitizeImageUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+    assert.equal(sanitizeImageUrl('/api/v1/files/stream/abc'), '/api/v1/files/stream/abc');
   });
 });

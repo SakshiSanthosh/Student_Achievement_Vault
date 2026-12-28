@@ -160,4 +160,44 @@ describe('Frontend-Aligned Authentication & User Account Management', () => {
       ).rejects.toThrow('Unauthorized: Only administrators can toggle account activation status.');
     });
   });
+
+  describe('Profile Department & Photo Enrichment', () => {
+    test('getCurrentUserProfile resolves department and dept_name from db.getDepartments using dept_id', async () => {
+      db.getUserById.mockResolvedValue({
+        user_id: 54,
+        name: 'DEMO_Aarav Kini',
+        role: ROLES.STUDENT,
+        dept_id: 3,
+        photo_file_id: null,
+        is_active: true,
+      });
+      db.getDepartments.mockResolvedValue([
+        { dept_id: 2, dept_name: 'AI-DS' },
+        { dept_id: 3, dept_name: 'CSE' },
+      ]);
+
+      const profile = await authService.getCurrentUserProfile(54);
+      expect(profile.dept_id).toBe(3);
+      expect(profile.dept_name).toBe('CSE');
+      expect(profile.department).toBe('CSE');
+    });
+
+    test('getCurrentUserProfile preserves pre-joined department and dept_name without extra lookup', async () => {
+      db.getUserById.mockResolvedValue({
+        user_id: 56,
+        name: 'DEMO_Kiran Nayak',
+        role: ROLES.STUDENT,
+        dept_id: 2,
+        dept_name: 'AI-DS',
+        department: 'AI-DS',
+        photo_file_id: null,
+        is_active: true,
+      });
+
+      const profile = await authService.getCurrentUserProfile(56);
+      expect(profile.dept_id).toBe(2);
+      expect(profile.dept_name).toBe('AI-DS');
+      expect(profile.department).toBe('AI-DS');
+    });
+  });
 });

@@ -1,9 +1,9 @@
 const { supabase, supabaseAdmin } = require('../integrations/supabase/client');
 const db = require('../integrations/supabase/db');
-const storageService = require('../integrations/supabase/storageService');
 const env = require('../config/env');
 const { ROLES, normalizeRole } = require('../constants/roles');
 const logger = require('../utils/logger');
+const { enrichUserProfile } = require('../utils/userEnrichment');
 
 const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
 
@@ -16,19 +16,7 @@ function getRedirectUrl() {
 }
 
 async function attachResolvedPhotoUrl(user) {
-  if (!user) return user;
-  let resolved = null;
-  if (user.photo_file_id && storageService?.resolveAccessibleUrl) {
-    try {
-      resolved = await storageService.resolveAccessibleUrl(user.photo_file_id, 3600);
-    } catch (e) {
-      logger.warn(`Failed to resolve photo URL for user ${user.user_id}:`, e.message);
-    }
-  }
-  return {
-    ...user,
-    photo_url: resolved || user.photo_url || null,
-  };
+  return await enrichUserProfile(user);
 }
 
 const authService = {

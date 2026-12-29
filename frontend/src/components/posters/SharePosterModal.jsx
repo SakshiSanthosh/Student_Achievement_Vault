@@ -11,6 +11,11 @@ import {
   sendPosterEmail,
 } from '../../services/shareService';
 import {
+  buildHydratedPosterData,
+  isSeededPlaceholderPoster,
+  renderPosterDataUrl,
+} from '../../utils/posterRenderer';
+import {
   X,
   Copy,
   Download,
@@ -113,7 +118,25 @@ export const SharePosterModal = ({ poster, isOpen, onClose }) => {
   }, [poster?.poster_id, isOpen]);
 
   const shareLink = poster ? getShareLink(poster.poster_id) : '';
-  const posterImageUrl = poster?.poster_url || null;
+  const [renderedFallbackUrl, setRenderedFallbackUrl] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRenderedFallbackUrl(null);
+    if (poster && isSeededPlaceholderPoster(poster)) {
+      const hydrated = buildHydratedPosterData(poster);
+      renderPosterDataUrl(hydrated)
+        .then((url) => {
+          if (!cancelled && url) setRenderedFallbackUrl(url);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [poster, isOpen]);
+
+  const posterImageUrl = renderedFallbackUrl || (!isSeededPlaceholderPoster(poster) ? poster?.poster_url : null) || null;
   const safeTitle = poster?.edit_data?.title || 'Achievement';
 
   // ── Clipboard helper ──

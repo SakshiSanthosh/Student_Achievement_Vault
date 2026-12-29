@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Search, Inbox } from 'lucide-react';
 
 export const DataTable = ({
@@ -16,13 +16,19 @@ export const DataTable = ({
   const [sortOrder, setSortOrder] = useState('asc'); // 'asc' | 'desc'
   const [currentPage, setCurrentPage] = useState(1);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [data]);
+
   // Filter by search
   const filteredData = useMemo(() => {
-    if (!searchQuery.trim()) return data;
+    const rows = Array.isArray(data) ? data : [];
+    if (!searchQuery.trim()) return rows;
     const q = searchQuery.toLowerCase().trim();
     const keys = searchKeys.length > 0 ? searchKeys : searchKey ? [searchKey] : [];
 
-    return data.filter(item => {
+    return rows.filter(item => {
+      if (!item || typeof item !== 'object') return false;
       if (keys.length > 0) {
         return keys.some(key => {
           const val = item[key];
@@ -54,10 +60,11 @@ export const DataTable = ({
 
   // Paginate
   const totalPages = Math.ceil(sortedData.length / pageSize) || 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
+  }, [sortedData, safePage, pageSize]);
 
   const handleSort = (key) => {
     if (sortKey === key) {
@@ -157,28 +164,28 @@ export const DataTable = ({
       {sortedData.length > 0 && (
         <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
           <div>
-            Showing <span className="font-semibold text-slate-800">{(currentPage - 1) * pageSize + 1}</span> to{' '}
+            Showing <span className="font-semibold text-slate-800">{(safePage - 1) * pageSize + 1}</span> to{' '}
             <span className="font-semibold text-slate-800">
-              {Math.min(currentPage * pageSize, sortedData.length)}
+              {Math.min(safePage * pageSize, sortedData.length)}
             </span>{' '}
             of <span className="font-semibold text-slate-800">{sortedData.length}</span> records
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}
-              disabled={currentPage === 1}
+              onClick={() => setCurrentPage(Math.max(safePage - 1, 1))}
+              disabled={safePage === 1}
               className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-40 transition"
               title="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <span className="px-2 font-medium">
-              Page {currentPage} of {totalPages}
+              Page {safePage} of {totalPages}
             </span>
             <button
-              onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}
-              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage(Math.min(safePage + 1, totalPages))}
+              disabled={safePage === totalPages}
               className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-40 transition"
               title="Next Page"
             >

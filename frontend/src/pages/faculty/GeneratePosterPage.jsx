@@ -8,6 +8,17 @@ import { posterService } from '../../services/posterService';
 import { userService } from '../../services/userService';
 import { PosterCanvas } from '../../components/posters/PosterCanvas';
 import { SharePosterModal } from '../../components/posters/SharePosterModal';
+import { UserAvatar } from '../../components/common/UserAvatar';
+import {
+  matchesDepartmentFilter,
+  buildDepartmentOptions,
+  sanitizeDemoDisplayText,
+} from '../../utils/authSessionHelpers';
+import {
+  buildHydratedPosterData,
+  isSeededPlaceholderPoster,
+  renderPosterDataUrl,
+} from '../../utils/posterRenderer';
 import {
   Sparkles,
   Award,
@@ -50,8 +61,10 @@ export const GeneratePosterPage = () => {
   const [verifiedAchievements, setVerifiedAchievements] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [savedPosters, setSavedPosters] = useState([]);
+  const [rawDepartments, setRawDepartments] = useState([]);
   const [departmentOptions, setDepartmentOptions] = useState(DEPARTMENTS);
   const [categoryOptions, setCategoryOptions] = useState(CATEGORIES);
+  const [renderedPreviewUrls, setRenderedPreviewUrls] = useState({});
 
   // Editor states
   const [selectedAchievementId, setSelectedAchievementId] = useState('');
@@ -89,16 +102,20 @@ export const GeneratePosterPage = () => {
     try {
       const [verified, tmpls, posters, depts, cats] = await Promise.all([
         achievementService.getAchievements({ status: 'Verified' }),
-        templateService.getTemplates(false),
+        templateService.getTemplates(false).catch(() => []),
         posterService.getPosters(),
-        userService.getDepartments(),
-        userService.getCategories(),
+        userService.getDepartments().catch(() => []),
+        userService.getCategories().catch(() => []),
       ]);
-      setVerifiedAchievements(Array.isArray(verified) ? verified : []);
+      const verifiedList = Array.isArray(verified) ? verified : [];
+      const deptList = Array.isArray(depts) ? depts : [];
+      setVerifiedAchievements(verifiedList);
       setTemplates(Array.isArray(tmpls) ? tmpls : []);
       setSavedPosters(Array.isArray(posters) ? posters : []);
-      if (Array.isArray(depts) && depts.length > 0) {
-        setDepartmentOptions(['All', ...depts.map(d => d.dept_name)]);
+      setRawDepartments(deptList);
+      const mergedDepts = buildDepartmentOptions(deptList, verifiedList);
+      if (mergedDepts.length > 0) {
+        setDepartmentOptions(['All', ...mergedDepts.map(d => d.dept_name)]);
       }
       if (Array.isArray(cats) && cats.length > 0) {
         setCategoryOptions(['All', ...cats.map(c => c.category_name)]);
@@ -147,65 +164,23 @@ export const GeneratePosterPage = () => {
   ]);
 
   // Build canvas initial data
-  const buildInitialDataFromSelection = (achId, tmplId, achList = verifiedAchievements, tmplList = templates) => {
+  const buildInitialDataFromSelection = (
+    achId,
+    tmplId,
+    achList = verifiedAchievements,
+    tmplList = templates,
+    extraAchIds = []
+  ) => {
     const ach = achList.find(a => Number(a.achievement_id) === Number(achId));
-    const tmpl = tmplList.find(t => Number(t.template_id) === Number(tmplId));
-    if (!ach || !tmpl) return null;
+    const tmpl = tmplList.find(t => Number(t.template_id) === Number(tmplId)) || tmplList[0] || null;
+    if (!ach) return null;
 
-    const isTeam = ach.type === 'Team';
-    const allMembers = isTeam && ach.members && ach.members.length > 0 ? ach.members : [
-      {
-        user_id: ach.student_id,
-        name: ach.student_name,
-        usn: ach.student_usn,
-        dept: ach.student_dept,
-        photo_url: ach.student_photo,
-        is_lead: true,
-      }
-    ];
+    const linkedIds = Array.from(new Set([achId, ...extraAchIds].filter(Boolean).map(Number)));
+    const linkedAchs = linkedIds
+      .map(id => achList.find(a => Number(a.achievement_id) === id))
+      .filter(Boolean);
 
-    const teamNames = allMembers.map(m => m.name).join(', ');
-    const teamUsns = allMembers.map(m => m.usn).join(', ');
-    const tmplEvent = tmpl.layout_config?.eventPhoto;
-    const additionalPics = ach.additional_picture_urls || [];
-    const eventPhoto = ach.event_photo_url || (additionalPics[0] || '');
-
-    return {
-      achievement_id: ach.achievement_id,
-      template_id: tmpl.template_id,
-      type: ach.type || 'Individual',
-      teamName: ach.team_name || '',
-      members: allMembers,
-      headerText: tmpl.layout_config?.headerText || 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
-      subHeaderText: tmpl.layout_config?.subHeaderText || 'SMVITM, BANTAKAL',
-      congratsText: tmpl.layout_config?.congratsText || 'HEARTY CONGRATULATIONS',
-      studentName: isTeam ? teamNames : ach.student_name,
-      studentUsn: isTeam ? teamUsns : ach.student_usn,
-      department: ach.student_dept,
-      title: ach.title,
-      position: ach.position,
-      level: ach.level,
-      date: ach.achievement_date,
-      photoUrl: ach.student_photo,
-      // Photo options
-      additionalPictures: additionalPics,
-      photoSource: isTeam ? (eventPhoto ? 'event' : 'profile') : (eventPhoto ? 'both' : 'profile'),
-      eventPhotoUrl: eventPhoto,
-      eventPhotoX: tmplEvent?.x ?? 400,
-      eventPhotoY: tmplEvent?.y ?? 740,
-      eventPhotoWidth: tmplEvent?.width ?? 280,
-      eventPhotoHeight: tmplEvent?.height ?? 160,
-      eventPhotoScale: 1.0,
-      primaryColor: tmpl.theme?.primaryColor || '#8B1A3A',
-      accentColor: tmpl.theme?.accentColor || '#D4AF37',
-      bgColor: tmpl.theme?.bgColor || '#FAF5F5',
-      textColor: tmpl.theme?.textColor || '#1A181B',
-      fontFamily: tmpl.theme?.fontHeading || 'Outfit',
-      photoShape: tmpl.layout_config?.photoShape || 'circle',
-      photoX: 400,
-      photoY: 390,
-      photoScale: 1.0,
-    };
+    return buildHydratedPosterData(null, ach, tmpl, linkedAchs);
   };
 
   // Group achievements into Ready vs Generated
@@ -225,33 +200,80 @@ export const GeneratePosterPage = () => {
     // Ready = verified achievements without a saved poster
     const ready = verifiedAchievements.filter(a => !posterAchIds.has(Number(a.achievement_id)));
 
-    // Generated = paired (poster + its verified achievement)
+    // Generated = paired (poster + primary & linked verified achievements + hydrated preview data)
     const generated = [];
     savedPosters.forEach(poster => {
-      const ach = verifiedAchievements.find(a => Number(a.achievement_id) === Number(poster.achievement_id));
+      const linkedIds = Array.from(
+        new Set(
+          [poster.achievement_id, ...(Array.isArray(poster.achievement_ids) ? poster.achievement_ids : [])]
+            .filter(id => id != null && id !== '')
+            .map(Number)
+        )
+      );
+      const linkedAchievements = linkedIds
+        .map(id => verifiedAchievements.find(a => Number(a.achievement_id) === id))
+        .filter(Boolean);
+      const ach = linkedAchievements[0] || verifiedAchievements.find(a => Number(a.achievement_id) === Number(poster.achievement_id));
       if (ach) {
-        generated.push({ poster, achievement: ach });
+        const tmpl = templates.find(t => Number(t.template_id) === Number(poster.template_id)) || templates[0] || null;
+        const hydratedData = buildHydratedPosterData(poster, ach, tmpl, linkedAchievements);
+        generated.push({ poster, achievement: ach, linkedAchievements, hydratedData });
       }
     });
 
     return { readyList: ready, generatedList: generated };
-  }, [verifiedAchievements, savedPosters]);
+  }, [verifiedAchievements, savedPosters, templates]);
+
+  // Render full Canvas preview URLs for seeded placeholder posters whose stored PNG lacks details
+  useEffect(() => {
+    let cancelled = false;
+    const targets = generatedList.filter(
+      ({ poster }) => isSeededPlaceholderPoster(poster) && !renderedPreviewUrls[poster.poster_id]
+    );
+    if (targets.length === 0) return;
+
+    Promise.all(
+      targets.map(async ({ poster, hydratedData }) => {
+        const url = await renderPosterDataUrl(hydratedData);
+        return { posterId: poster.poster_id, url };
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const updates = {};
+      for (const r of results) {
+        if (r.url) updates[r.posterId] = r.url;
+      }
+      if (Object.keys(updates).length > 0) {
+        setRenderedPreviewUrls((prev) => ({ ...prev, ...updates }));
+      }
+    }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [generatedList, renderedPreviewUrls]);
 
   // Filter helper
-  const filterRecord = (ach) => {
+  const filterRecord = (ach, posterMeta = null) => {
+    if (!ach) return false;
     // 1. Keyword
     if (searchKeyword.trim()) {
       const kw = searchKeyword.toLowerCase().trim();
       const inTitle = ach.title?.toLowerCase().includes(kw);
+      const inPosterTitle = posterMeta?.hydratedTitle?.toLowerCase().includes(kw) ||
+        posterMeta?.posterTitle?.toLowerCase().includes(kw);
       const inCat = ach.category?.toLowerCase().includes(kw);
       const inDept = ach.student_dept?.toLowerCase().includes(kw);
       const inTeamName = ach.team_name?.toLowerCase().includes(kw);
       const inStudent = ach.student_name?.toLowerCase().includes(kw);
       const inUsn = ach.student_usn?.toLowerCase().includes(kw);
+      const inPos = ach.position?.toLowerCase().includes(kw);
+      const inLvl = ach.level?.toLowerCase().includes(kw);
       const inMembers = ach.members?.some(m =>
-        m.name?.toLowerCase().includes(kw) || m.usn?.toLowerCase().includes(kw)
+        m.name?.toLowerCase().includes(kw) ||
+        (m.usn || m.usn_or_emp_id || '').toLowerCase().includes(kw)
       );
-      if (!inTitle && !inCat && !inDept && !inTeamName && !inStudent && !inUsn && !inMembers) {
+      if (!inTitle && !inPosterTitle && !inCat && !inDept && !inTeamName && !inStudent && !inUsn && !inPos && !inLvl && !inMembers) {
         return false;
       }
     }
@@ -260,31 +282,34 @@ export const GeneratePosterPage = () => {
     if (studentNameFilter.trim()) {
       const q = studentNameFilter.toLowerCase().trim();
       const matchOwner = ach.student_name?.toLowerCase().includes(q);
+      const matchTeam = ach.team_name?.toLowerCase().includes(q);
       const matchMember = ach.members?.some(m => m.name?.toLowerCase().includes(q));
-      if (!matchOwner && !matchMember) return false;
+      if (!matchOwner && !matchTeam && !matchMember) return false;
     }
 
     // 3. USN
     if (usnFilter.trim()) {
       const q = usnFilter.toLowerCase().trim();
       const matchOwner = ach.student_usn?.toLowerCase().includes(q);
-      const matchMember = ach.members?.some(m => m.usn?.toLowerCase().includes(q));
+      const matchMember = ach.members?.some(m =>
+        String(m.usn || m.usn_or_emp_id || '').toLowerCase().includes(q)
+      );
       if (!matchOwner && !matchMember) return false;
     }
 
     // 4. Department
-    if (deptFilter !== 'All' && ach.student_dept !== deptFilter) return false;
+    if (!matchesDepartmentFilter(ach, deptFilter, rawDepartments)) return false;
 
     // 5. Category
-    if (catFilter !== 'All' && ach.category !== catFilter) return false;
+    if (catFilter !== 'All' && String(ach.category || '').toLowerCase() !== String(catFilter).toLowerCase()) return false;
 
     // 6. Level
-    if (lvlFilter !== 'All' && ach.level !== lvlFilter) return false;
+    if (lvlFilter !== 'All' && String(ach.level || '').toLowerCase() !== String(lvlFilter).toLowerCase()) return false;
 
     // 7. Type
     if (typeFilter !== 'All') {
-      const achType = ach.type || 'Individual';
-      if (achType !== typeFilter) return false;
+      const achType = ach.type || (ach.team_id || (Array.isArray(ach.members) && ach.members.length > 1) ? 'Team' : 'Individual');
+      if (String(achType).toLowerCase() !== String(typeFilter).toLowerCase()) return false;
     }
 
     // 8. Date Range
@@ -329,11 +354,20 @@ export const GeneratePosterPage = () => {
   // Filtered lists
   const filteredReady = useMemo(() => {
     return readyList.filter(filterRecord).sort(sortComparator);
-  }, [readyList, searchKeyword, studentNameFilter, usnFilter, deptFilter, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
+  }, [readyList, searchKeyword, studentNameFilter, usnFilter, deptFilter, rawDepartments, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
 
   const filteredGenerated = useMemo(() => {
     return generatedList
-      .filter(item => filterRecord(item.achievement))
+      .filter(item => {
+        const candidates = item.linkedAchievements && item.linkedAchievements.length > 0
+          ? item.linkedAchievements
+          : [item.achievement];
+        const posterMeta = {
+          hydratedTitle: item.hydratedData?.title || '',
+          posterTitle: item.poster?.edit_data?.title || '',
+        };
+        return candidates.some(cand => filterRecord(cand, posterMeta));
+      })
       .sort((itemA, itemB) => {
         if (sortBy === 'newest') {
           const dA = new Date(itemA.poster.updated_at || itemA.poster.created_at || 0);
@@ -342,7 +376,7 @@ export const GeneratePosterPage = () => {
         }
         return sortComparator(itemA.achievement, itemB.achievement);
       });
-  }, [generatedList, searchKeyword, studentNameFilter, usnFilter, deptFilter, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
+  }, [generatedList, searchKeyword, studentNameFilter, usnFilter, deptFilter, rawDepartments, catFilter, lvlFilter, typeFilter, dateFrom, dateTo, sortBy]);
 
   // Paginated data
   const currentItems = activeTab === 'ready' ? filteredReady : filteredGenerated;
@@ -377,6 +411,7 @@ export const GeneratePosterPage = () => {
     setTypeFilter('All');
     setDateFrom('');
     setDateTo('');
+    setSortBy('newest');
   };
 
   // ── Actions ──
@@ -398,7 +433,7 @@ export const GeneratePosterPage = () => {
   };
 
   // Edit existing poster from Generated list
-  const handleEditSavedPoster = (poster, ach) => {
+  const handleEditSavedPoster = (poster, ach, linkedAchs = []) => {
     setSelectedAchievementId(poster.achievement_id);
     const existingLinks = Array.isArray(poster.achievement_ids) && poster.achievement_ids.length > 0
       ? poster.achievement_ids
@@ -407,34 +442,46 @@ export const GeneratePosterPage = () => {
     setSelectedTemplateId(poster.template_id);
     setEditingPosterId(poster.poster_id);
 
-    const additionalPics = ach?.additional_picture_urls || [];
-    setCanvasInitialData({
-      achievement_id: poster.achievement_id,
-      template_id: poster.template_id,
-      additionalPictures: additionalPics,
-      ...poster.edit_data,
-    });
+    const tmpl = templates.find(t => Number(t.template_id) === Number(poster.template_id)) || templates[0] || null;
+    const hydrated = buildHydratedPosterData(poster, ach, tmpl, linkedAchs);
+    setCanvasInitialData(hydrated);
     setMode('editor');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Download directly from Generated list
-  const handleDirectDownload = (poster) => {
-    if (!poster?.poster_url) {
+  // Download directly from Generated list (always renders hydrated poster details if stored asset is a blank seeded PNG)
+  const handleDirectDownload = async (poster, hydratedData = null) => {
+    let downloadUrl = renderedPreviewUrls[poster?.poster_id] || null;
+    if (!downloadUrl && (isSeededPlaceholderPoster(poster) || !poster?.poster_url)) {
+      downloadUrl = await renderPosterDataUrl(hydratedData || buildHydratedPosterData(poster));
+    }
+    if (!downloadUrl && !isSeededPlaceholderPoster(poster)) {
+      downloadUrl = poster?.poster_url || null;
+    }
+    if (!downloadUrl) {
       warning('Poster image not found for download.');
       return;
     }
-    const safeName = (poster.edit_data?.studentName || 'Poster').replace(/[^a-zA-Z0-9]/g, '_');
+    const cleanName = sanitizeDemoDisplayText(hydratedData?.studentName || poster?.edit_data?.studentName || 'Poster');
+    const safeName = cleanName.replace(/[^a-zA-Z0-9]/g, '_');
     const link = document.createElement('a');
     link.download = `SMVITM_Poster_${safeName}.png`;
-    link.href = poster.poster_url;
+    link.href = downloadUrl;
     link.click();
     success('Poster PNG downloaded.');
   };
 
-  // Open Share modal
-  const handleOpenShare = (poster) => {
-    setSharePoster(poster);
+  // Open Share modal with hydrated details & rendered preview
+  const handleOpenShare = async (poster, hydratedData = null) => {
+    let resolvedUrl = renderedPreviewUrls[poster?.poster_id] || null;
+    if (!resolvedUrl && isSeededPlaceholderPoster(poster) && hydratedData) {
+      resolvedUrl = await renderPosterDataUrl(hydratedData);
+    }
+    setSharePoster({
+      ...poster,
+      edit_data: hydratedData || poster.edit_data,
+      poster_url: resolvedUrl || poster.poster_url,
+    });
     setIsShareOpen(true);
   };
 
@@ -445,6 +492,9 @@ export const GeneratePosterPage = () => {
       const normalizedLinked = Array.from(
         new Set([selectedAchievementId, ...linkedAchievementIds].filter(Boolean).map(Number))
       );
+      const existingSaved = editingPosterId
+        ? savedPosters.find(sp => Number(sp.poster_id) === Number(editingPosterId))
+        : null;
       const saved = await posterService.savePoster(
         {
           poster_id: editingPosterId,
@@ -452,12 +502,16 @@ export const GeneratePosterPage = () => {
           achievement_ids: normalizedLinked,
           template_id: selectedTemplateId,
           edit_data: posterPayload.edit_data,
+          poster_file_id: existingSaved?.poster_file_id || null,
           poster_url: posterPayload.poster_url,
         },
         user
       );
 
       setEditingPosterId(saved.poster_id);
+      if (posterPayload.poster_url && saved?.poster_id) {
+        setRenderedPreviewUrls(prev => ({ ...prev, [saved.poster_id]: posterPayload.poster_url }));
+      }
       success('Poster saved successfully! It is now recorded under Generated posters.');
       await loadData();
     } catch (err) {
@@ -470,7 +524,7 @@ export const GeneratePosterPage = () => {
   // Template switch in editor
   const handleTemplateChangeInEditor = (tmplId) => {
     setSelectedTemplateId(tmplId);
-    const init = buildInitialDataFromSelection(selectedAchievementId, tmplId);
+    const init = buildInitialDataFromSelection(selectedAchievementId, tmplId, verifiedAchievements, templates, linkedAchievementIds);
     if (init) {
       setCanvasInitialData(init);
     }
@@ -479,7 +533,7 @@ export const GeneratePosterPage = () => {
 
   // Regenerate canvas with default layout
   const handleRegenerate = () => {
-    const initData = buildInitialDataFromSelection(selectedAchievementId, selectedTemplateId);
+    const initData = buildInitialDataFromSelection(selectedAchievementId, selectedTemplateId, verifiedAchievements, templates, linkedAchievementIds);
     setCanvasInitialData(initData);
     setEditingPosterId(null);
     success('Regenerated canvas with default template layout.');
@@ -736,7 +790,7 @@ export const GeneratePosterPage = () => {
           <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
             activeTab === 'ready' ? 'bg-maroon-700 text-white' : 'bg-slate-200 text-slate-700'
           }`}>
-            {readyList.length}
+            {activeFiltersCount > 0 ? `${filteredReady.length}/${readyList.length}` : readyList.length}
           </span>
         </button>
 
@@ -754,7 +808,7 @@ export const GeneratePosterPage = () => {
           <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
             activeTab === 'generated' ? 'bg-maroon-700 text-white' : 'bg-slate-200 text-slate-700'
           }`}>
-            {generatedList.length}
+            {activeFiltersCount > 0 ? `${filteredGenerated.length}/${generatedList.length}` : generatedList.length}
           </span>
         </button>
       </div>
@@ -974,11 +1028,11 @@ export const GeneratePosterPage = () => {
                         {isTeam ? (
                           <div className="flex -space-x-3 overflow-hidden p-1">
                             {members.slice(0, 3).map((m, idx) => (
-                              <img
+                              <UserAvatar
                                 key={m.user_id || idx}
                                 src={m.photo_url || ach.student_photo}
-                                alt={m.name}
-                                className="inline-block h-10 w-10 rounded-full ring-2 ring-white object-cover shadow-2xs"
+                                name={m.name || ach.student_name}
+                                className="inline-block h-10 w-10 rounded-full ring-2 ring-white shadow-2xs"
                               />
                             ))}
                             {members.length > 3 && (
@@ -988,10 +1042,10 @@ export const GeneratePosterPage = () => {
                             )}
                           </div>
                         ) : (
-                          <img
+                          <UserAvatar
                             src={ach.student_photo}
-                            alt={ach.student_name}
-                            className="w-12 h-12 rounded-full object-cover border border-slate-200 shadow-2xs"
+                            name={ach.student_name}
+                            className="w-12 h-12 rounded-full border border-slate-200 shadow-2xs"
                           />
                         )}
                       </div>
@@ -1066,9 +1120,13 @@ export const GeneratePosterPage = () => {
               })
             ) : (
               // ── Generated Cards ──
-              paginatedItems.map(({ poster, achievement: ach }) => {
+              paginatedItems.map(({ poster, achievement: ach, linkedAchievements = [], hydratedData }) => {
                 const isTeam = ach.type === 'Team';
                 const members = ach.members || [];
+                const linkedCount = linkedAchievements.length;
+                const displayPosterUrl = renderedPreviewUrls[poster.poster_id] || (!isSeededPlaceholderPoster(poster) ? poster.poster_url : null);
+                const cardTitle = hydratedData?.title || ach.title;
+                const cardStudents = hydratedData?.studentName || (isTeam ? members.map(m => m.name).join(', ') : ach.student_name);
 
                 return (
                   <div
@@ -1078,15 +1136,15 @@ export const GeneratePosterPage = () => {
                     <div className="flex items-start gap-4 min-w-0">
                       {/* Poster Thumbnail */}
                       <div className="shrink-0 w-16 h-20 rounded-xl overflow-hidden border-2 border-slate-200 bg-slate-100 shadow-2xs group-hover:scale-105 transition-transform">
-                        {poster.poster_url ? (
+                        {displayPosterUrl ? (
                           <img
-                            src={poster.poster_url}
-                            alt="Poster thumbnail"
+                            src={displayPosterUrl}
+                            alt={`Poster for ${cardTitle}`}
                             className="w-full h-full object-cover"
                           />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400 font-bold">
-                            Poster
+                            Rendering...
                           </div>
                         )}
                       </div>
@@ -1095,7 +1153,7 @@ export const GeneratePosterPage = () => {
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="text-sm font-bold text-slate-900 group-hover:text-maroon-700 transition">
-                            {ach.title}
+                            {cardTitle}
                           </h4>
                           {isTeam ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-700 border border-purple-200 rounded-full text-[10px] font-bold">
@@ -1108,6 +1166,11 @@ export const GeneratePosterPage = () => {
                               Individual
                             </span>
                           )}
+                          {linkedCount > 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-bold">
+                              {linkedCount} linked verified records
+                            </span>
+                          )}
                           <span className="text-[10px] text-slate-400 font-mono">
                             ID: {poster.poster_id}
                           </span>
@@ -1118,22 +1181,22 @@ export const GeneratePosterPage = () => {
                             <>
                               <span className="font-bold text-slate-900">{ach.team_name || 'Team'}</span>
                               <span className="text-slate-400"> • </span>
-                              <span className="text-slate-500">{members.map(m => m.name).join(', ')}</span>
+                              <span className="text-slate-500">{cardStudents}</span>
                             </>
                           ) : (
                             <>
-                              <span className="font-bold text-slate-900">{ach.student_name}</span>
-                              <span className="text-slate-400"> ({ach.student_usn})</span>
+                              <span className="font-bold text-slate-900">{cardStudents}</span>
+                              <span className="text-slate-400"> ({hydratedData?.studentUsn || ach.student_usn})</span>
                             </>
                           )}
                         </p>
 
                         <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap pt-0.5">
-                          <span className="font-semibold text-slate-700">{ach.student_dept}</span>
+                          <span className="font-semibold text-slate-700">{hydratedData?.department || ach.student_dept}</span>
                           <span>•</span>
                           <span>{ach.category}</span>
                           <span>•</span>
-                          <span className="font-medium text-maroon-700">{ach.position}</span>
+                          <span className="font-medium text-maroon-700">{hydratedData?.position || ach.position} ({hydratedData?.level || ach.level})</span>
                           <span>•</span>
                           <span className="text-slate-400">
                             Generated: {new Date(poster.updated_at || poster.created_at || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
@@ -1146,7 +1209,7 @@ export const GeneratePosterPage = () => {
                     <div className="shrink-0 flex items-center gap-2 pt-2 md:pt-0">
                       <button
                         type="button"
-                        onClick={() => handleEditSavedPoster(poster, ach)}
+                        onClick={() => handleEditSavedPoster(poster, ach, linkedAchievements)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
                         title="Edit poster"
                       >
@@ -1156,7 +1219,7 @@ export const GeneratePosterPage = () => {
 
                       <button
                         type="button"
-                        onClick={() => handleDirectDownload(poster)}
+                        onClick={() => handleDirectDownload(poster, hydratedData)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
                         title="Download poster PNG"
                       >
@@ -1166,7 +1229,7 @@ export const GeneratePosterPage = () => {
 
                       <button
                         type="button"
-                        onClick={() => handleOpenShare(poster)}
+                        onClick={() => handleOpenShare(poster, hydratedData)}
                         className="inline-flex items-center gap-1.5 px-4 py-2 bg-maroon-700 hover:bg-maroon-800 text-white text-xs font-bold rounded-xl shadow-xs transition"
                         title="Share poster on social platforms or email"
                       >

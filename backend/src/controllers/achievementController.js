@@ -7,9 +7,14 @@ const achievementController = {
     try {
       const rawYear = req.query.achievement_year !== undefined ? req.query.achievement_year : req.query.year;
       const filters = {
+        dept_id: req.query.dept_id ? Number(req.query.dept_id) : undefined,
+        department: req.query.department,
         category_id: req.query.category_id ? Number(req.query.category_id) : undefined,
+        category: req.query.category,
         status: req.query.status,
         level: req.query.level,
+        type: req.query.type,
+        search: req.query.search,
         student_id: req.query.student_id ? Number(req.query.student_id) : undefined,
         ...(rawYear !== undefined && rawYear !== '' ? { achievement_year: rawYear } : {}),
       };

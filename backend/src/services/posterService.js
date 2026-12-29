@@ -6,6 +6,36 @@ const { ROLES, normalizeRole } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
 const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const logger = require('../utils/logger');
+const {
+  isDemoAccount,
+  resolveRecordDemoScope,
+  assertSameDemoScope,
+  stripDemoDisplayMarkers,
+  sanitizeDemoCodeDisplay,
+  sanitizeDemoUserDisplay,
+  sanitizeDemoPosterEditData,
+} = require('../utils/demoScope');
+
+function sanitizeTemplateDisplay(tmpl, forceDemo = false) {
+  if (!tmpl || typeof tmpl !== 'object') return tmpl;
+  const isDemo = Boolean(forceDemo || resolveRecordDemoScope(tmpl));
+  if (!isDemo) return tmpl;
+  const lc = tmpl.layout_config && typeof tmpl.layout_config === 'object'
+    ? {
+        ...tmpl.layout_config,
+        ...(typeof tmpl.layout_config.subHeaderText === 'string'
+          ? { subHeaderText: stripDemoDisplayMarkers(tmpl.layout_config.subHeaderText) }
+          : {}),
+      }
+    : tmpl.layout_config;
+  return {
+    ...tmpl,
+    ...(typeof tmpl.template_name === 'string'
+      ? { template_name: stripDemoDisplayMarkers(tmpl.template_name) }
+      : {}),
+    layout_config: lc,
+  };
+}
 
 function assertCoordinatorOrAdmin(user, message) {
   const userRole = normalizeRole(user?.role);
@@ -61,9 +91,41 @@ async function loadUserCached(userId, context = {}) {
   return u || null;
 }
 
+async function assertPosterDemoScope(poster, user, context = {}) {
+  if (!poster || !user) return false;
+  const actorIsDemo = isDemoAccount(user);
+  if (typeof poster.is_demo === 'boolean') {
+    return poster.is_demo === actorIsDemo;
+  }
+  if (poster.generated_by != null) {
+    const creator = await loadUserCached(poster.generated_by, context);
+    if (creator) {
+      return isDemoAccount(creator) === actorIsDemo;
+    }
+  }
+  const achIds = Array.isArray(context.linkedIds)
+    ? context.linkedIds
+    : await getPosterLinkedAchievementIds(poster);
+  if (achIds.length > 0) {
+    const primaryAch = await loadAchievementCached(achIds[0], context);
+    if (primaryAch) {
+      if (typeof primaryAch.is_demo === 'boolean') {
+        return primaryAch.is_demo === actorIsDemo;
+      }
+      if (primaryAch.student_id != null) {
+        const achOwner = await loadUserCached(primaryAch.student_id, context);
+        if (achOwner) return isDemoAccount(achOwner) === actorIsDemo;
+      }
+    }
+  }
+  return resolveRecordDemoScope(poster) === actorIsDemo;
+}
+
 async function canUserAccessPoster(poster, user, context = {}) {
   const userRole = normalizeRole(user?.role);
   if (!poster || !user || !userRole) return false;
+  const sameScope = await assertPosterDemoScope(poster, user, context);
+  if (!sameScope) return false;
   if (userRole === ROLES.ADMIN) return true;
 
   const achIds = Array.isArray(context.linkedIds)
@@ -128,7 +190,7 @@ async function assertCanAccessPoster(poster, user, message, context = {}) {
   }
 }
 
-async function enrichPoster(poster, preloadedAchievementIds = null) {
+async function enrichPoster(poster, preloadedAchievementIds = null, context = {}) {
   if (!poster) return null;
 
   const achievementIds = Array.isArray(preloadedAchievementIds)
@@ -140,16 +202,158 @@ async function enrichPoster(poster, preloadedAchievementIds = null) {
     posterUrl = await storageService.resolveAccessibleUrl(poster.poster_file_id, 86400);
   }
 
+  const posterIsDemo = resolveRecordDemoScope(poster);
+  const cleanEditData = sanitizeDemoPosterEditData(poster.edit_data, posterIsDemo) || {};
+
+  // Hydrate missing achievement & template metadata on read (never mutating stored DB rows)
+  let linkedAchievements = [];
+  if (achievementIds.length > 0 && typeof db.getAchievementById === 'function') {
+    try {
+      let deptsMap = context.deptsMap;
+      if (!deptsMap && typeof db.getDepartments === 'function') {
+        try {
+          const depts = await db.getDepartments();
+          deptsMap = new Map((depts || []).map((d) => [Number(d.dept_id), d.dept_name]));
+          context.deptsMap = deptsMap;
+        } catch {
+          deptsMap = new Map();
+        }
+      }
+      const rawLinked = (await Promise.all(achievementIds.map((id) => loadAchievementCached(id, context)))).filter(Boolean);
+      linkedAchievements = await Promise.all(
+        rawLinked.map(async (ach) => {
+          const owner = ach.student_id ? await loadUserCached(ach.student_id, context) : null;
+          const cleanOwner = owner ? sanitizeDemoUserDisplay({ ...owner, is_demo: posterIsDemo || isDemoAccount(owner) }) : null;
+          let members = Array.isArray(ach.members) ? ach.members : [];
+          if (members.length === 0 && ach.team_id && typeof db.getTeamMembers === 'function') {
+            try {
+              const teamRows = await db.getTeamMembers(ach.team_id);
+              if (Array.isArray(teamRows) && teamRows.length > 0) {
+                members = teamRows.map((m) => {
+                  const rawM = m.users || {};
+                  const cleanM = sanitizeDemoUserDisplay({ ...rawM, is_demo: posterIsDemo || isDemoAccount(rawM) });
+                  return {
+                    user_id: m.student_id,
+                    name: cleanM.name || '',
+                    usn: cleanM.usn_or_emp_id || '',
+                    department: cleanM.dept_id ? (deptsMap?.get(Number(cleanM.dept_id)) || '') : '',
+                  };
+                });
+              }
+            } catch {
+              // ignore member lookup error
+            }
+          }
+          const deptName = ach.student_dept || (cleanOwner?.dept_id ? deptsMap?.get(Number(cleanOwner.dept_id)) : '') || '';
+          const studentName = cleanOwner?.name || (posterIsDemo ? stripDemoDisplayMarkers(ach.student_name) : ach.student_name) || '';
+          const studentUsn = cleanOwner?.usn_or_emp_id || (posterIsDemo ? sanitizeDemoCodeDisplay(ach.student_usn) : ach.student_usn) || '';
+          return {
+            achievement_id: ach.achievement_id,
+            title: posterIsDemo ? stripDemoDisplayMarkers(ach.title) : ach.title,
+            position: ach.position || '',
+            level: ach.level || '',
+            achievement_date: ach.achievement_date || '',
+            type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
+            team_name: ach.team_name ? (posterIsDemo ? stripDemoDisplayMarkers(ach.team_name) : ach.team_name) : '',
+            student_name: studentName,
+            student_usn: studentUsn,
+            student_dept: deptName,
+            members,
+          };
+        })
+      );
+    } catch {
+      // ignore hydration lookup failure
+    }
+  }
+
+  let hydratedEditData = { ...cleanEditData };
+  if (linkedAchievements.length > 0) {
+    const primary = linkedAchievements[0];
+    const allNames = [];
+    const allUsns = [];
+    for (const item of linkedAchievements) {
+      if (Array.isArray(item.members) && item.members.length > 0) {
+        for (const m of item.members) {
+          if (m.name && !allNames.includes(m.name)) allNames.push(m.name);
+          if (m.usn && !allUsns.includes(m.usn)) allUsns.push(m.usn);
+        }
+      } else {
+        if (item.student_name && !allNames.includes(item.student_name)) allNames.push(item.student_name);
+        if (item.student_usn && !allUsns.includes(item.student_usn)) allUsns.push(item.student_usn);
+      }
+    }
+    const isSeededCaptionOnly =
+      !hydratedEditData.studentUsn &&
+      !hydratedEditData.position &&
+      Boolean(hydratedEditData.studentName && hydratedEditData.title && hydratedEditData.studentName === hydratedEditData.title);
+
+    if ((!hydratedEditData.studentName || isSeededCaptionOnly) && allNames.length > 0) {
+      hydratedEditData.studentName = allNames.join(', ');
+    }
+    if (!hydratedEditData.studentUsn && allUsns.length > 0) {
+      hydratedEditData.studentUsn = allUsns.join(', ');
+    }
+    if (!hydratedEditData.department) {
+      const deptsJoined = Array.from(new Set(linkedAchievements.map((a) => a.student_dept).filter(Boolean))).join(', ');
+      if (deptsJoined) hydratedEditData.department = deptsJoined;
+    }
+    if (!hydratedEditData.position) {
+      const posJoined = Array.from(new Set(linkedAchievements.map((a) => a.position).filter(Boolean))).join(' • ');
+      if (posJoined) hydratedEditData.position = posJoined;
+    }
+    if (!hydratedEditData.level) {
+      const lvlJoined = Array.from(new Set(linkedAchievements.map((a) => a.level).filter(Boolean))).join(' • ');
+      if (lvlJoined) hydratedEditData.level = lvlJoined;
+    }
+    if (!hydratedEditData.date && primary.achievement_date) {
+      hydratedEditData.date = primary.achievement_date;
+    }
+    if (!hydratedEditData.type && primary.type) {
+      hydratedEditData.type = primary.type;
+    }
+    if (!hydratedEditData.teamName && primary.team_name) {
+      hydratedEditData.teamName = primary.team_name;
+    }
+  }
+
+  if (poster.template_id && typeof db.getPosterTemplateById === 'function' && (!hydratedEditData.primaryColor || !hydratedEditData.congratsText)) {
+    try {
+      const rawTmpl = await db.getPosterTemplateById(poster.template_id);
+      if (rawTmpl) {
+        const tmpl = sanitizeTemplateDisplay(rawTmpl, posterIsDemo);
+        const lc = tmpl.layout_config || {};
+        const theme = tmpl.theme || lc._theme || {};
+        if (!hydratedEditData.primaryColor && (theme.primaryColor || lc.primaryColor)) hydratedEditData.primaryColor = theme.primaryColor || lc.primaryColor;
+        if (!hydratedEditData.accentColor && (theme.accentColor || lc.accentColor)) hydratedEditData.accentColor = theme.accentColor || lc.accentColor;
+        if (!hydratedEditData.bgColor && (theme.bgColor || lc.bgColor)) hydratedEditData.bgColor = theme.bgColor || lc.bgColor;
+        if (!hydratedEditData.textColor && (theme.textColor || lc.textColor)) hydratedEditData.textColor = theme.textColor || lc.textColor;
+        if (!hydratedEditData.congratsText && lc.congratsText) hydratedEditData.congratsText = lc.congratsText;
+        if (!hydratedEditData.subHeaderText && lc.subHeaderText) hydratedEditData.subHeaderText = lc.subHeaderText;
+        if (!hydratedEditData.headerText && lc.headerText) hydratedEditData.headerText = lc.headerText;
+      }
+    } catch {
+      // ignore template lookup failure
+    }
+  }
+
   return {
     ...poster,
+    edit_data: hydratedEditData,
     achievement_ids: achievementIds,
+    ...(linkedAchievements.length > 0 ? { linked_achievements: linkedAchievements } : {}),
     poster_url: posterUrl,
   };
 }
 
 const posterService = {
-  async getTemplates() {
-    return await db.getPosterTemplates();
+  async getTemplates(user = null) {
+    const templates = await db.getPosterTemplates();
+    if (!Array.isArray(templates)) return [];
+    const scoped = !user
+      ? templates
+      : templates.filter((t) => resolveRecordDemoScope(t) === isDemoAccount(user));
+    return scoped.map((t) => sanitizeTemplateDisplay(t));
   },
 
   async createTemplate(payload, user) {
@@ -157,13 +361,20 @@ const posterService = {
     if (!payload?.template_name || !String(payload.template_name).trim()) {
       throw Object.assign(new Error('template_name is required.'), { statusCode: 400 });
     }
-    return await db.createPosterTemplate({
+    const actorIsDemo = isDemoAccount(user);
+    const created = await db.createPosterTemplate({
       template_name: String(payload.template_name).trim(),
       category: payload.category || 'General',
       theme: payload.theme || null,
-      layout_config: payload.layout_config || {},
+      layout_config: {
+        ...(payload.layout_config || {}),
+        ...(actorIsDemo ? { _is_demo: true } : {}),
+      },
       is_active: payload.is_active !== undefined ? Boolean(payload.is_active) : true,
+      created_by: user.user_id,
+      ...(actorIsDemo ? { is_demo: true } : {}),
     });
+    return sanitizeTemplateDisplay(created, actorIsDemo);
   },
 
   async updateTemplate(templateId, payload, user) {
@@ -172,6 +383,7 @@ const posterService = {
     if (!existing) {
       throw Object.assign(new Error(`Poster template ${templateId} not found.`), { statusCode: 404 });
     }
+    assertSameDemoScope(existing, user, 'Access denied: Cannot modify templates from another environment.');
     const updates = {};
     if (payload.template_name !== undefined) {
       if (!String(payload.template_name).trim()) {
@@ -184,7 +396,8 @@ const posterService = {
     if (payload.layout_config !== undefined) updates.layout_config = payload.layout_config;
     if (payload.is_active !== undefined) updates.is_active = Boolean(payload.is_active);
 
-    return await db.updatePosterTemplate(templateId, updates);
+    const updated = await db.updatePosterTemplate(templateId, updates);
+    return sanitizeTemplateDisplay(updated, isDemoAccount(user));
   },
 
   async toggleTemplateStatus(templateId, user) {
@@ -193,7 +406,9 @@ const posterService = {
     if (!existing) {
       throw Object.assign(new Error(`Poster template ${templateId} not found.`), { statusCode: 404 });
     }
-    return await db.updatePosterTemplate(templateId, { is_active: !existing.is_active });
+    assertSameDemoScope(existing, user, 'Access denied: Cannot modify templates from another environment.');
+    const updated = await db.updatePosterTemplate(templateId, { is_active: !existing.is_active });
+    return sanitizeTemplateDisplay(updated, isDemoAccount(user));
   },
 
   async deleteTemplate(templateId, user) {
@@ -202,6 +417,7 @@ const posterService = {
     if (!existing) {
       throw Object.assign(new Error(`Poster template ${templateId} not found.`), { statusCode: 404 });
     }
+    assertSameDemoScope(existing, user, 'Access denied: Cannot delete templates from another environment.');
     return await db.deletePosterTemplate(templateId);
   },
 
@@ -229,7 +445,7 @@ const posterService = {
       }
       const allowed = await canUserAccessPoster(p, user, { ...context, linkedIds });
       if (allowed) {
-        visible.push(await enrichPoster(p, linkedIds));
+        visible.push(await enrichPoster(p, linkedIds, context));
       }
     }
     return visible;
@@ -250,7 +466,7 @@ const posterService = {
 
     const linkedIds = await getPosterLinkedAchievementIds(poster);
     await assertCanAccessPoster(poster, user, undefined, { linkedIds });
-    return await enrichPoster(poster, linkedIds);
+    return await enrichPoster(poster, linkedIds, {});
   },
 
   async savePoster(posterData, user) {
@@ -277,6 +493,12 @@ const posterService = {
           { coordinatorCatIds }
         );
       }
+    } else if (posterData.poster_id) {
+      const existingPoster = await db.getPosterById(posterData.poster_id);
+      if (!existingPoster) {
+        throw Object.assign(new Error(`Poster with ID ${posterData.poster_id} not found.`), { statusCode: 404 });
+      }
+      await assertCanAccessPoster(existingPoster, user, 'Access denied: Cannot modify posters from another environment.');
     }
 
     const rawIds = Array.isArray(posterData.achievement_ids) ? posterData.achievement_ids : [];
@@ -299,6 +521,12 @@ const posterService = {
           { statusCode: 404 }
         );
       }
+      let achOwnerMap = null;
+      if (typeof ach.is_demo !== 'boolean' && ach.student_id && db.getUserById) {
+        const owner = await db.getUserById(ach.student_id);
+        if (owner) achOwnerMap = new Map([[Number(owner.user_id), owner]]);
+      }
+      assertSameDemoScope(ach, user, 'Access denied: Cannot link achievements from another environment to a poster.', achOwnerMap);
       if (normalizeRole(user.role) === ROLES.COORDINATOR) {
         const catId = resolveCategoryId(ach.category_id ?? ach.category);
         if (!coordinatorCatIds.includes(catId)) {
@@ -316,12 +544,14 @@ const posterService = {
       }
     }
 
+    const actorIsDemo = isDemoAccount(user);
+    const sanitizedEditData = sanitizeDemoPosterEditData(posterData.edit_data || {}, actorIsDemo);
     const primaryAchievementId = normalizedIds[0] || null;
     let savedPoster;
 
     if (posterData.poster_id) {
       savedPoster = await db.updatePoster(posterData.poster_id, {
-        edit_data:      posterData.edit_data,
+        edit_data:      sanitizedEditData,
         poster_file_id: posterData.poster_file_id || null,
         template_id:    posterData.template_id,
       });
@@ -330,8 +560,9 @@ const posterService = {
         achievement_id: primaryAchievementId,
         template_id:    posterData.template_id || 1,
         generated_by:   user.user_id,
-        edit_data:      posterData.edit_data || {},
+        edit_data:      sanitizedEditData,
         poster_file_id: posterData.poster_file_id || null,
+        ...(isDemoAccount(user) ? { is_demo: true } : {}),
       });
     }
 

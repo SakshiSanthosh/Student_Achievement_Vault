@@ -5,6 +5,7 @@ import {
   isSessionExpired,
   isValidInstitutionalEmail,
   REGISTRATION_SUCCESS_MESSAGE,
+  sanitizeDemoUserDisplay,
   sanitizeImageUrl,
 } from '../utils/authSessionHelpers';
 
@@ -14,7 +15,8 @@ export const authService = {
   isAuthTransitionInProgress: () => authTransitionCount > 0,
 
   getCurrentUser: () => {
-    return getFromStorage(STORAGE_KEYS.CURRENT_USER, null);
+    const cached = getFromStorage(STORAGE_KEYS.CURRENT_USER, null);
+    return sanitizeDemoUserDisplay(cached);
   },
 
   /**
@@ -153,13 +155,13 @@ export const authService = {
       }
 
       const resolvedDepartment = profile.department || profile.dept_name || null;
-      const normalizedUser = {
+      const normalizedUser = sanitizeDemoUserDisplay({
         ...profile,
         role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
         department: resolvedDepartment,
         dept_name: profile.dept_name || resolvedDepartment,
         photo_url: sanitizeImageUrl(profile.photo_url),
-      };
+      });
 
       saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
       return normalizedUser;
@@ -314,13 +316,13 @@ export const authService = {
       }
 
       const resolvedDepartment = profile.department || profile.dept_name || null;
-      const normalizedUser = {
+      const normalizedUser = sanitizeDemoUserDisplay({
         ...profile,
         role: profile.role ? profile.role.toUpperCase() : 'STUDENT',
         department: resolvedDepartment,
         dept_name: profile.dept_name || resolvedDepartment,
         photo_url: sanitizeImageUrl(profile.photo_url),
-      };
+      });
       saveToStorage(STORAGE_KEYS.CURRENT_USER, normalizedUser);
       return normalizedUser;
     } catch (err) {

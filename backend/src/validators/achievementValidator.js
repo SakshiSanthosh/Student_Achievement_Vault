@@ -24,6 +24,7 @@ const PROTECTED_FIELDS = Object.freeze([
   'submitted_at',
   'legacy_achievement_id',
   'data_source',
+  'is_demo',
   'auto_filled',
   'extraction_confidence',
   'name_match',

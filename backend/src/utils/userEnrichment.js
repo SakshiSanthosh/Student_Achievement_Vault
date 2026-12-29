@@ -3,6 +3,7 @@
 const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
 const logger = require('./logger');
+const { isDemoAccount, sanitizeDemoUserDisplay } = require('./demoScope');
 
 /**
  * Builds a dept_id -> dept_name lookup map from public.departments.
@@ -51,9 +52,15 @@ async function enrichUserProfile(user, { departmentsMap = null } = {}) {
     resolvedDeptName = map.get(Number(user.dept_id)) || null;
   }
 
-  const { departments: _nestedDept, ...cleanUser } = user;
+  const { departments: _nestedDept, ...rawCleanUser } = user;
+  const userIsDemo = isDemoAccount(rawCleanUser);
+  const cleanUser = sanitizeDemoUserDisplay({
+    ...rawCleanUser,
+    is_demo: userIsDemo,
+  });
   return {
     ...cleanUser,
+    is_demo: userIsDemo,
     dept_name: resolvedDeptName,
     department: resolvedDeptName,
     photo_url: resolvedPhotoUrl || cleanUser.photo_url || null,

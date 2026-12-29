@@ -5,7 +5,7 @@ const zlib = require('zlib');
 const DEMO_TAG = 'DEMO_SAV_2026';
 const DEMO_PREFIX = 'DEMO_';
 const DEMO_EMAIL_REGEX = /^demo\.[a-z0-9._-]+@sode-edu\.in$/i;
-const DEMO_USN_OR_EMP_REGEX = /^(?:4MW99DM\d{3}|DEMO-[A-Z]+-\d+)$/i;
+const DEMO_USN_OR_EMP_REGEX = /^(?:4MW99DM\d{3}|DEMO-[A-Z]+-\d+|SMV(?:CRD|HOD|ADM)9\d+)$/i;
 
 /**
  * Computes standard IEEE CRC-32 for valid PNG chunks.
@@ -226,34 +226,42 @@ function assertSafeDemoCleanupCandidate(table, row) {
   }
 
   switch (table) {
-    case 'users':
-      if (!isDemoEmail(row.email) || (!String(row.name || '').startsWith(DEMO_PREFIX) && !DEMO_USN_OR_EMP_REGEX.test(String(row.usn_or_emp_id || '')))) {
+    case 'users': {
+      const hasDemoFlag = row.is_demo === true;
+      const hasDemoId = DEMO_USN_OR_EMP_REGEX.test(String(row.usn_or_emp_id || ''));
+      if (!isDemoEmail(row.email) || (!hasDemoFlag && !hasDemoId && !String(row.name || '').startsWith(DEMO_PREFIX))) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO user (${row.user_id} / ${row.email}).`);
       }
       return true;
+    }
     case 'achievements':
-      if (!String(row.title || '').startsWith(DEMO_PREFIX)) {
+      if (row.is_demo !== true && !String(row.title || '').startsWith(DEMO_PREFIX)) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO achievement (${row.achievement_id} / ${row.title}).`);
       }
       return true;
     case 'participations':
-      if (!String(row.event_name || '').startsWith(DEMO_PREFIX)) {
+      if (row.is_demo !== true && !String(row.event_name || '').startsWith(DEMO_PREFIX)) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO participation (${row.participation_id} / ${row.event_name}).`);
       }
       return true;
     case 'teams':
-      if (!String(row.team_name || '').startsWith(DEMO_PREFIX)) {
+      if (row.is_demo !== true && !String(row.team_name || '').startsWith(DEMO_PREFIX)) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO team (${row.team_id} / ${row.team_name}).`);
       }
       return true;
-    case 'poster_templates':
-      if (!String(row.template_name || '').startsWith(DEMO_PREFIX)) {
+    case 'poster_templates': {
+      const hasDemoSub =
+        /\(DEMO\)/i.test(String(row.layout_config?.subHeaderText || '')) ||
+        row.layout_config?._is_demo === true ||
+        row.layout_config?._demo_tag === DEMO_TAG;
+      if (row.is_demo !== true && !hasDemoSub && !String(row.template_name || '').startsWith(DEMO_PREFIX)) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO poster template (${row.template_id} / ${row.template_name}).`);
       }
       return true;
+    }
     case 'posters': {
       const hasDemoFile = String(row.poster_file_id || '').includes('DEMO_');
-      const hasDemoTag = row.edit_data?._demo_tag === DEMO_TAG || String(row.edit_data?.title || '').startsWith(DEMO_PREFIX);
+      const hasDemoTag = row.is_demo === true || row.edit_data?._is_demo === true || row.edit_data?._demo_tag === DEMO_TAG || String(row.edit_data?.title || '').startsWith(DEMO_PREFIX);
       if (!hasDemoFile && !hasDemoTag) {
         throw new Error(`SAFETY ABORT: Refusing to delete non-DEMO poster (${row.poster_id}).`);
       }
@@ -313,112 +321,122 @@ function buildDemoBlueprint({
   const accounts = [
     {
       key: 'student_cse_1',
-      name: 'DEMO_Aarav Kini',
+      name: 'Aarav Kini',
       email: 'demo.student1@sode-edu.in',
       usn_or_emp_id: '4MW99DM001',
       role: 'Student',
       dept_id: cseDeptId, // CSE
       year_of_study: 3,
       is_active: true,
+      is_demo: true,
       avatarRgb: [139, 26, 58],
     },
     {
       key: 'student_cse_2',
-      name: 'DEMO_Diya Shetty',
+      name: 'Diya Shetty',
       email: 'demo.student2@sode-edu.in',
       usn_or_emp_id: '4MW99DM002',
       role: 'Student',
       dept_id: cseDeptId, // CSE
       year_of_study: 3,
       is_active: true,
+      is_demo: true,
       avatarRgb: [11, 37, 69],
     },
     {
       key: 'student_aids_1',
-      name: 'DEMO_Kiran Nayak',
+      name: 'Kiran Nayak',
       email: 'demo.student3@sode-edu.in',
       usn_or_emp_id: '4MW99DM003',
       role: 'Student',
       dept_id: aidsDeptId, // AI-DS
       year_of_study: 2,
       is_active: true,
+      is_demo: true,
       avatarRgb: [22, 101, 52],
     },
     {
       key: 'student_aids_2',
-      name: 'DEMO_Meera Prabhu',
+      name: 'Meera Prabhu',
       email: 'demo.student4@sode-edu.in',
       usn_or_emp_id: '4MW99DM004',
       role: 'Student',
       dept_id: aidsDeptId, // AI-DS
       year_of_study: 3,
       is_active: true,
+      is_demo: true,
       avatarRgb: [120, 53, 15],
     },
     {
       key: 'student_aids_3',
-      name: 'DEMO_Rohan Pai',
+      name: 'Rohan Pai',
       email: 'demo.student5@sode-edu.in',
       usn_or_emp_id: '4MW99DM005',
       role: 'Student',
       dept_id: aidsDeptId, // AI-DS
       year_of_study: 4,
       is_active: true,
+      is_demo: true,
       avatarRgb: [107, 33, 168],
     },
     {
       key: 'coord_alpha',
-      name: 'DEMO_Coordinator Alpha',
+      name: 'Raghavendra Bhat',
       email: 'demo.coord1@sode-edu.in',
-      usn_or_emp_id: 'DEMO-CRD-01',
+      usn_or_emp_id: 'SMVCRD91',
       role: 'Coordinator',
       dept_id: cseDeptId,
       year_of_study: null,
       is_active: true,
+      is_demo: true,
       avatarRgb: [153, 27, 27],
     },
     {
       key: 'coord_beta',
-      name: 'DEMO_Coordinator Beta',
+      name: 'Anitha Kamath',
       email: 'demo.coord2@sode-edu.in',
-      usn_or_emp_id: 'DEMO-CRD-02',
+      usn_or_emp_id: 'SMVCRD92',
       role: 'Coordinator',
       dept_id: aidsDeptId,
       year_of_study: null,
       is_active: true,
+      is_demo: true,
       avatarRgb: [30, 64, 175],
     },
     {
       key: 'hod_cse',
-      name: 'DEMO_HOD CSE',
+      name: 'Dr. Prashanth Shenoy',
       email: 'demo.hod.cse@sode-edu.in',
-      usn_or_emp_id: 'DEMO-HOD-01',
+      usn_or_emp_id: 'SMVHOD91',
       role: 'HOD',
       dept_id: cseDeptId, // Strictly CSE (live dept_id = 3); keeps AI-DS HOD (dept_id = 2) untouched
       year_of_study: null,
       is_active: true,
+      is_demo: true,
       avatarRgb: [15, 23, 42],
     },
     {
       key: 'admin_demo',
-      name: 'DEMO_System Admin',
+      name: 'Nithin Pai',
       email: 'demo.admin@sode-edu.in',
-      usn_or_emp_id: 'DEMO-ADM-01',
+      usn_or_emp_id: 'SMVADM91',
       role: 'Admin',
       dept_id: cseDeptId,
       year_of_study: null,
       is_active: true,
+      is_demo: true,
       avatarRgb: [88, 28, 135],
     },
     {
       key: 'student_inactive',
-      name: 'DEMO_Inactive Student',
+      name: 'Vikram Hegde',
       email: 'demo.inactive@sode-edu.in',
       usn_or_emp_id: '4MW99DM099',
       role: 'Student',
       dept_id: aidsDeptId,
       year_of_study: 2,
       is_active: false,
+      is_demo: true,
       avatarRgb: [100, 116, 139],
     },
   ];
@@ -439,19 +457,19 @@ function buildDemoBlueprint({
   const teams = [
     {
       key: 'team_cse_sports',
-      team_name: 'DEMO_Team CSE Mavericks',
+      team_name: 'Team CSE Mavericks',
       leaderKey: 'student_cse_1',
       memberKeys: ['student_cse_1', 'student_cse_2'],
     },
     {
       key: 'team_aids_tech',
-      team_name: 'DEMO_Team AI Innovators',
+      team_name: 'Team AI Innovators',
       leaderKey: 'student_aids_1',
       memberKeys: ['student_aids_1', 'student_aids_2'],
     },
     {
       key: 'team_aids_cult',
-      team_name: 'DEMO_Team Udupi Rhythms',
+      team_name: 'Team Udupi Rhythms',
       leaderKey: 'student_aids_2',
       memberKeys: ['student_aids_2', 'student_aids_3'],
     },
@@ -463,7 +481,7 @@ function buildDemoBlueprint({
       key: 'ach_1',
       studentKey: 'student_cse_1',
       category_id: 2,
-      title: 'DEMO_VTU Inter-Collegiate Badminton Gold',
+      title: 'VTU Inter-Collegiate Badminton Gold',
       level: 'State',
       position: 'First Prize',
       achievement_date: '2026-08-14',
@@ -480,7 +498,7 @@ function buildDemoBlueprint({
       key: 'ach_2',
       studentKey: 'student_cse_1',
       category_id: 4,
-      title: 'DEMO_IEEE Research Paper Award',
+      title: 'IEEE Research Paper Award',
       level: 'National',
       position: 'Best Paper Award',
       achievement_date: '2026-09-05',
@@ -495,7 +513,7 @@ function buildDemoBlueprint({
       key: 'ach_3',
       studentKey: 'student_cse_1',
       category_id: 2,
-      title: 'DEMO_SMVITM Annual Athletics 400m Sprint',
+      title: 'SMVITM Annual Athletics 400m Sprint',
       level: 'College',
       position: 'Second Prize',
       achievement_date: '2026-10-02',
@@ -508,7 +526,7 @@ function buildDemoBlueprint({
       key: 'ach_4',
       studentKey: 'student_cse_1',
       category_id: 5,
-      title: 'DEMO_NSS Best Volunteer Award',
+      title: 'NSS Best Volunteer Award',
       level: 'College',
       position: 'Winner',
       achievement_date: '2026-07-22',
@@ -523,7 +541,7 @@ function buildDemoBlueprint({
       key: 'ach_5',
       studentKey: 'student_cse_1',
       category_id: 5,
-      title: 'DEMO_NSS Best Volunteer Award Resubmitted',
+      title: 'NSS Best Volunteer Award Resubmitted',
       level: 'College',
       position: 'Winner',
       achievement_date: '2026-07-23',
@@ -540,7 +558,7 @@ function buildDemoBlueprint({
       key: 'ach_6',
       studentKey: 'student_cse_2',
       category_id: 2,
-      title: 'DEMO_State Table Tennis Championship Medal',
+      title: 'State Table Tennis Championship Medal',
       level: 'State',
       position: 'First Place',
       achievement_date: '2026-08-29',
@@ -556,7 +574,7 @@ function buildDemoBlueprint({
       key: 'ach_7',
       studentKey: 'student_cse_2',
       category_id: 3,
-      title: 'DEMO_VTU Classical Solo Dance Winner',
+      title: 'VTU Classical Solo Dance Winner',
       level: 'State',
       position: 'First Prize',
       achievement_date: '2026-09-18',
@@ -571,7 +589,7 @@ function buildDemoBlueprint({
       key: 'ach_8',
       studentKey: 'student_cse_2',
       category_id: 4,
-      title: 'DEMO_SMVITM Academic Topper Prize',
+      title: 'SMVITM Academic Topper Prize',
       level: 'College',
       position: 'First Rank',
       achievement_date: '2026-10-10',
@@ -584,7 +602,7 @@ function buildDemoBlueprint({
       key: 'ach_9',
       studentKey: 'student_cse_2',
       category_id: 1,
-      title: 'DEMO_HackVerse Coastal Finals Runner Up',
+      title: 'HackVerse Coastal Finals Runner Up',
       level: 'National',
       position: 'Runner Up',
       achievement_date: '2026-09-25',
@@ -599,7 +617,7 @@ function buildDemoBlueprint({
       key: 'ach_10',
       studentKey: 'student_aids_1',
       category_id: 1,
-      title: 'DEMO_Smart AI Hackathon Champions',
+      title: 'Smart AI Hackathon Champions',
       level: 'National',
       position: 'Winner',
       achievement_date: '2026-09-12',
@@ -616,7 +634,7 @@ function buildDemoBlueprint({
       key: 'ach_11',
       studentKey: 'student_aids_1',
       category_id: 4,
-      title: 'DEMO_National Math Olympiad Merit Prize',
+      title: 'National Math Olympiad Merit Prize',
       level: 'National',
       position: 'Third Prize',
       achievement_date: '2026-08-08',
@@ -631,7 +649,7 @@ function buildDemoBlueprint({
       key: 'ach_12',
       studentKey: 'student_aids_1',
       category_id: 2,
-      title: 'DEMO_Inter-Branch Chess Trophy',
+      title: 'Inter-Branch Chess Trophy',
       level: 'College',
       position: 'Champion',
       achievement_date: '2026-10-18',
@@ -644,7 +662,7 @@ function buildDemoBlueprint({
       key: 'ach_13',
       studentKey: 'student_aids_1',
       category_id: 3,
-      title: 'DEMO_Campus Photography Award',
+      title: 'Campus Photography Award',
       level: 'College',
       position: 'Second Prize',
       achievement_date: '2026-07-11',
@@ -661,7 +679,7 @@ function buildDemoBlueprint({
       key: 'ach_14',
       studentKey: 'student_aids_2',
       category_id: 3,
-      title: 'DEMO_Udupi Youth Choir First Prize',
+      title: 'Udupi Youth Choir First Prize',
       level: 'State',
       position: 'First Prize',
       achievement_date: '2026-09-09',
@@ -678,7 +696,7 @@ function buildDemoBlueprint({
       key: 'ach_15',
       studentKey: 'student_aids_2',
       category_id: 1,
-      title: 'DEMO_Data Science Ideathon Winner',
+      title: 'Data Science Ideathon Winner',
       level: 'State',
       position: 'First Place',
       achievement_date: '2026-08-21',
@@ -693,7 +711,7 @@ function buildDemoBlueprint({
       key: 'ach_16',
       studentKey: 'student_aids_2',
       category_id: 5,
-      title: 'DEMO_Eco Campus Innovation Award',
+      title: 'Eco Campus Innovation Award',
       level: 'College',
       position: 'First Prize',
       achievement_date: '2026-10-14',
@@ -706,7 +724,7 @@ function buildDemoBlueprint({
       key: 'ach_17',
       studentKey: 'student_aids_2',
       category_id: 4,
-      title: 'DEMO_Inter-Collegiate Debate Award',
+      title: 'Inter-Collegiate Debate Award',
       level: 'State',
       position: 'Second Prize',
       achievement_date: '2026-09-29',
@@ -719,7 +737,7 @@ function buildDemoBlueprint({
       key: 'ach_18',
       studentKey: 'student_aids_2',
       category_id: 2,
-      title: 'DEMO_Badminton Mixed Doubles Cup',
+      title: 'Badminton Mixed Doubles Cup',
       level: 'College',
       position: 'Winner',
       achievement_date: '2026-07-19',
@@ -736,7 +754,7 @@ function buildDemoBlueprint({
       key: 'ach_19',
       studentKey: 'student_aids_3',
       category_id: 5,
-      title: 'DEMO_IEEE Student Branch Leadership Award',
+      title: 'IEEE Student Branch Leadership Award',
       level: 'International',
       position: 'Best Volunteer Award',
       achievement_date: '2026-08-30',
@@ -751,7 +769,7 @@ function buildDemoBlueprint({
       key: 'ach_20',
       studentKey: 'student_aids_3',
       category_id: 4,
-      title: 'DEMO_ACM Coding Contest Merit Award',
+      title: 'ACM Coding Contest Merit Award',
       level: 'National',
       position: 'Top 10 Award',
       achievement_date: '2026-09-14',
@@ -766,7 +784,7 @@ function buildDemoBlueprint({
       key: 'ach_21',
       studentKey: 'student_aids_3',
       category_id: 3,
-      title: 'DEMO_State Theatre Skit Award',
+      title: 'State Theatre Skit Award',
       level: 'State',
       position: 'Best Actor Prize',
       achievement_date: '2026-10-05',
@@ -781,7 +799,7 @@ function buildDemoBlueprint({
       key: 'ach_22',
       studentKey: 'student_aids_3',
       category_id: 2,
-      title: 'DEMO_District Cricket Cup Runner Up',
+      title: 'District Cricket Cup Runner Up',
       level: 'State',
       position: 'Second Prize',
       achievement_date: '2026-07-28',
@@ -806,7 +824,7 @@ function buildDemoBlueprint({
       key: 'part_1',
       studentKey: 'student_cse_1',
       category_id: 1,
-      event_name: 'DEMO_Cloud Native Kubernetes Hands-on Workshop',
+      event_name: 'Cloud Native Kubernetes Hands-on Workshop',
       organizer_name: 'SMVITM CSI Student Chapter',
       event_date: '2026-09-01',
       level: 'College',
@@ -818,13 +836,13 @@ function buildDemoBlueprint({
       key: 'part_2',
       studentKey: 'student_cse_1',
       category_id: 5,
-      event_name: 'DEMO_Swachh Coastal Sustainability Drive',
+      event_name: 'Swachh Coastal Sustainability Drive',
       organizer_name: 'Kaup Environmental Trust',
       event_date: '2026-08-12',
       level: 'State',
       participation_type: 'Team',
       teamKey: 'team_cse_sports',
-      team_name: 'DEMO_Team CSE Mavericks',
+      team_name: 'Team CSE Mavericks',
       place: 'Kaup Beach',
       description: 'Participated in coastal conservation awareness rally.',
     },
@@ -832,7 +850,7 @@ function buildDemoBlueprint({
       key: 'part_3',
       studentKey: 'student_cse_2',
       category_id: 3,
-      event_name: 'DEMO_Varnothsava Folk Music Ensemble Participation',
+      event_name: 'Varnothsava Folk Music Ensemble Participation',
       organizer_name: 'SMVITM Cultural Committee',
       event_date: '2026-09-19',
       level: 'College',
@@ -844,7 +862,7 @@ function buildDemoBlueprint({
       key: 'part_4',
       studentKey: 'student_aids_1',
       category_id: 4,
-      event_name: 'DEMO_International Symposium on Responsible AI',
+      event_name: 'International Symposium on Responsible AI',
       organizer_name: 'IISc Bengaluru Outreach',
       event_date: '2026-08-25',
       level: 'International',
@@ -856,7 +874,7 @@ function buildDemoBlueprint({
       key: 'part_5',
       studentKey: 'student_aids_2',
       category_id: 2,
-      event_name: 'DEMO_Udupi Coastal 10K Marathon Run',
+      event_name: 'Udupi Coastal 10K Marathon Run',
       organizer_name: 'Manipal Runners Club',
       event_date: '2026-09-07',
       level: 'State',
@@ -868,7 +886,7 @@ function buildDemoBlueprint({
       key: 'part_6',
       studentKey: 'student_aids_3',
       category_id: 1,
-      event_name: 'DEMO_Open Source Contributors Bootcamp',
+      event_name: 'Open Source Contributors Bootcamp',
       organizer_name: 'FOSSEE IIT Bombay',
       event_date: '2026-10-08',
       level: 'National',
@@ -881,11 +899,11 @@ function buildDemoBlueprint({
   const posterTemplates = [
     {
       key: 'tpl_emerald',
-      template_name: 'DEMO_SMVITM Emerald Showcase',
+      template_name: 'SMVITM Emerald Showcase',
       category: 'Sports',
       layout_config: {
         headerText: 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
-        subHeaderText: 'SMVITM, BANTAKAL | EXCELLENCE SHOWCASE (DEMO)',
+        subHeaderText: 'SMVITM, BANTAKAL | EXCELLENCE SHOWCASE',
         congratsText: 'CONGRATULATIONS',
         photoShape: 'circle',
         primaryColor: '#065F46',
@@ -893,16 +911,18 @@ function buildDemoBlueprint({
         bgColor: '#F0FDF4',
         textColor: '#0F172A',
         fontHeading: 'Outfit',
+        _is_demo: true,
+        _demo_tag: DEMO_TAG,
       },
       is_active: true,
     },
     {
       key: 'tpl_crimson',
-      template_name: 'DEMO_SMVITM Crimson Gala',
+      template_name: 'SMVITM Crimson Gala',
       category: 'Cultural',
       layout_config: {
         headerText: 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
-        subHeaderText: 'SMVITM, BANTAKAL | CULTURAL & ACADEMIC PRIDE (DEMO)',
+        subHeaderText: 'SMVITM, BANTAKAL | CULTURAL & ACADEMIC PRIDE',
         congratsText: 'PROUD MILESTONE',
         photoShape: 'rounded',
         primaryColor: '#8B1A3A',
@@ -910,6 +930,8 @@ function buildDemoBlueprint({
         bgColor: '#FFFBF5',
         textColor: '#1E293B',
         fontHeading: 'Outfit',
+        _is_demo: true,
+        _demo_tag: DEMO_TAG,
       },
       is_active: true,
     },
@@ -924,7 +946,7 @@ function buildDemoBlueprint({
       generatedByKey: 'coord_alpha',
       is_published: true,
       posterStyleRgb: [6, 95, 70],
-      captionTitle: 'DEMO_CSE Sports Champions (Badminton & Table Tennis)',
+      captionTitle: 'CSE Sports Champions (Badminton & Table Tennis)',
     },
     {
       key: 'poster_published_cse_acad',
@@ -934,7 +956,7 @@ function buildDemoBlueprint({
       generatedByKey: 'coord_beta',
       is_published: true,
       posterStyleRgb: [11, 37, 69],
-      captionTitle: 'DEMO_IEEE National Research Paper Recognition',
+      captionTitle: 'IEEE National Research Paper Recognition',
     },
     {
       key: 'poster_published_aids_cult',
@@ -944,7 +966,7 @@ function buildDemoBlueprint({
       generatedByKey: 'coord_alpha',
       is_published: true,
       posterStyleRgb: [139, 26, 58],
-      captionTitle: 'DEMO_AI-DS Cultural Choir Champions',
+      captionTitle: 'AI-DS Cultural Choir Champions',
     },
     {
       key: 'poster_draft_unpublished',
@@ -954,7 +976,7 @@ function buildDemoBlueprint({
       generatedByKey: 'coord_alpha',
       is_published: false,
       posterStyleRgb: [107, 33, 168],
-      captionTitle: 'DEMO_Draft VTU Classical Dance Poster (Unpublished)',
+      captionTitle: 'Draft VTU Classical Dance Poster (Unpublished)',
     },
   ];
 

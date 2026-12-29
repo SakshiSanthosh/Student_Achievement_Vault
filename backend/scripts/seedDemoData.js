@@ -281,6 +281,7 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         dept_id: acc.dept_id,
         year_of_study: acc.year_of_study,
         is_active: acc.is_active,
+        is_demo: true,
         approval_status: 'Approved',
       });
       manifest.user_ids.push(insertedUser.user_id);
@@ -432,6 +433,7 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         status: 'Pending',
         submitted_at: new Date().toISOString(),
         data_source: team ? 'TEAM_PORTAL' : 'STUDENT_PORTAL',
+        is_demo: true,
       });
       manifest.achievement_ids.push(createdAch.achievement_id);
       achievementsByKey.set(achSpec.key, createdAch);
@@ -521,6 +523,7 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
           place: partSpec.place,
           description: partSpec.description,
           certificate_file_id: `sb:${storageService.BUCKETS.CERTIFICATES}/${partCertPath}`,
+          is_demo: true,
         });
         manifest.participation_ids.push(createdPart.participation_id);
         persistManifest();
@@ -535,6 +538,7 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         category: tplSpec.category,
         layout_config: tplSpec.layout_config,
         is_active: tplSpec.is_active,
+        is_demo: true,
       });
       manifest.poster_template_ids.push(tplRow.template_id);
       templatesByKey.set(tplSpec.key, tplRow);
@@ -551,8 +555,10 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         achievement_id: primaryAch.achievement_id,
         template_id: tpl.template_id,
         generated_by: generator.user_id,
+        is_demo: true,
         edit_data: {
           _demo_tag: DEMO_TAG,
+          _is_demo: true,
           title: pstSpec.captionTitle,
           studentName: pstSpec.captionTitle,
           is_published: pstSpec.is_published,
@@ -600,6 +606,7 @@ async function runSeed({ execute = false, adminClient = supabaseAdmin } = {}) {
         generatedBy: actor.user_id,
         format: logSpec.format,
         filtersUsed: logSpec.filters_used,
+        is_demo: true,
       });
       const pk = createdLog?.log_id || createdLog?.report_id || createdLog?.id;
       if (pk) manifest.report_log_ids.push(pk);

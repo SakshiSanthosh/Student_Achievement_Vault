@@ -1,12 +1,16 @@
 const db = require('../integrations/supabase/db');
 const { ROLES, normalizeRole } = require('../constants/roles');
-const { CATEGORIES, resolveCoordinatorCategoryIds } = require('../constants/categories');
+const { CATEGORIES, resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { STATUS } = require('../constants/status');
+const { normalizeLevel } = require('../constants/levels');
+const { isDemoAccount, buildUsersScopeMap, resolveRecordDemoScope, sanitizeDemoUserDisplay } = require('../utils/demoScope');
+const { resolveEffectiveAchievementYear, matchesAchievementYearFilter } = require('./achievementService');
 
 const reportService = {
   async getDashboardMetrics(user, filters = {}) {
     const queryFilters = {};
     const userRole = normalizeRole(user?.role);
+    const actorIsDemo = isDemoAccount(user);
 
     // Role-based scoping (strip untrusted query overrides per role)
     if (userRole === ROLES.FACULTY) {
@@ -24,8 +28,9 @@ const reportService = {
         );
       }
       queryFilters.dept_id = Number(user.dept_id);
-      if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
-      if (filters.status) queryFilters.status = filters.status;
+      const hodCatId = resolveCategoryId(filters.category_id || filters.category);
+      if (hodCatId) queryFilters.category_id = hodCatId;
+      if (filters.status && filters.status !== 'All') queryFilters.status = filters.status;
     } else if (userRole === ROLES.COORDINATOR) {
       const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
       if (assignedCatIds.length === 0) {
@@ -39,12 +44,27 @@ const reportService = {
       } else {
         queryFilters.category_ids = assignedCatIds;
       }
-      if (filters.status) queryFilters.status = filters.status;
+      if (filters.dept_id && Number.isFinite(Number(filters.dept_id))) {
+        queryFilters.dept_id = Number(filters.dept_id);
+      } else if (filters.department && String(filters.department).toLowerCase() !== 'all' && typeof db.getDepartments === 'function') {
+        try {
+          const depts = await db.getDepartments();
+          const normTarget = String(filters.department).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const matched = (depts || []).find(
+            (d) => String(d.dept_name || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') === normTarget
+          );
+          if (matched?.dept_id) queryFilters.dept_id = Number(matched.dept_id);
+        } catch {
+          // ignore lookup failure
+        }
+      }
+      if (filters.status && filters.status !== 'All') queryFilters.status = filters.status;
     } else if (userRole === ROLES.ADMIN) {
-      // Admin may apply optional query filters across institution
+      // Admin may apply optional query filters across their demo/real scope
       if (filters.dept_id) queryFilters.dept_id = Number(filters.dept_id);
-      if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
-      if (filters.status) queryFilters.status = filters.status;
+      const adminCatId = resolveCategoryId(filters.category_id || filters.category);
+      if (adminCatId) queryFilters.category_id = adminCatId;
+      if (filters.status && filters.status !== 'All') queryFilters.status = filters.status;
       if (filters.student_id) queryFilters.student_id = Number(filters.student_id);
     } else {
       throw Object.assign(
@@ -54,54 +74,56 @@ const reportService = {
     }
 
     const rawYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
-    if (
-      rawYear !== undefined &&
-      rawYear !== null &&
-      String(rawYear).trim() !== '' &&
-      String(rawYear).trim().toLowerCase() !== 'all'
-    ) {
-      queryFilters.achievement_year = String(rawYear).trim();
-    }
+    const requestedYear =
+      rawYear !== undefined && rawYear !== null && String(rawYear).trim() !== '' && String(rawYear).trim().toLowerCase() !== 'all'
+        ? String(rawYear).trim()
+        : null;
 
     let achievements = await db.getAchievements(queryFilters);
+    let usersScopeMap = new Map();
+    if (typeof db.getUsers === 'function') {
+      try {
+        const allUsers = await db.getUsers();
+        usersScopeMap = buildUsersScopeMap(allUsers);
+      } catch {
+        // Leave map empty so missing metadata fails closed on HOD
+      }
+    }
+
+    if (Array.isArray(achievements)) {
+      achievements = achievements.filter((a) => resolveRecordDemoScope(a, usersScopeMap) === actorIsDemo);
+    }
+
     if (userRole === ROLES.HOD && Array.isArray(achievements)) {
       const targetDeptId = Number(user.dept_id);
-      const usersDeptMap = new Map();
-      const missingRowDept = achievements.some((a) => a.dept_id == null && a.student_dept_id == null);
-      if (missingRowDept && typeof db.getUsers === 'function') {
-        try {
-          const allUsers = await db.getUsers();
-          if (Array.isArray(allUsers)) {
-            allUsers.forEach((u) => {
-              if (u?.user_id != null && u.dept_id != null) {
-                usersDeptMap.set(Number(u.user_id), Number(u.dept_id));
-              }
-            });
-          }
-        } catch {
-          // Leave map empty so missing metadata fails closed
-        }
-      }
       achievements = achievements.filter((a) => {
-        const ownerDeptId = a.dept_id ?? a.student_dept_id ?? usersDeptMap.get(Number(a.student_id)) ?? null;
+        const ownerDeptId = a.dept_id ?? a.student_dept_id ?? usersScopeMap.get(Number(a.student_id))?.dept_id ?? null;
         return ownerDeptId != null && Number(ownerDeptId) === targetDeptId;
       });
     }
 
-    if (queryFilters.achievement_year && Array.isArray(achievements)) {
-      const filterText = queryFilters.achievement_year;
+    if (filters.level && String(filters.level).trim() !== '' && String(filters.level).toLowerCase() !== 'all' && Array.isArray(achievements)) {
+      const targetLevel = normalizeLevel(filters.level) || String(filters.level).trim();
+      achievements = achievements.filter((a) => String(a.level || '').toLowerCase() === targetLevel.toLowerCase());
+    }
+
+    if (filters.type && String(filters.type).trim() !== '' && String(filters.type).toLowerCase() !== 'all' && Array.isArray(achievements)) {
+      const targetType = String(filters.type).trim().toLowerCase();
       achievements = achievements.filter((a) => {
-        if (/^(unknown|null)$/i.test(filterText)) {
-          return a.achievement_year === null || a.achievement_year === undefined || a.achievement_year === '';
-        }
-        return Number(a.achievement_year) === Number(filterText);
+        const achType = (a.type || (a.team_id ? 'Team' : 'Individual')).toLowerCase();
+        return achType === targetType;
       });
+    }
+
+    if (requestedYear && Array.isArray(achievements)) {
+      achievements = achievements.filter((a) => matchesAchievementYearFilter(a, requestedYear));
     }
 
     const byYear = {};
     for (const a of achievements) {
-      const yearKey = a.achievement_year !== null && a.achievement_year !== undefined && String(a.achievement_year).trim() !== ''
-        ? String(a.achievement_year)
+      const effectiveYr = resolveEffectiveAchievementYear(a);
+      const yearKey = effectiveYr !== null && effectiveYr !== undefined
+        ? String(effectiveYr)
         : 'Unknown';
       byYear[yearKey] = (byYear[yearKey] || 0) + 1;
     }
@@ -148,12 +170,14 @@ const reportService = {
       reportType: reportType || 'ACHIEVEMENT_REPORT',
       format: format || reportType || 'ACHIEVEMENT_REPORT',
       filtersApplied: baseFilters,
+      is_demo: isDemoAccount(user),
     });
     if (!saved) return null;
+    const displayUser = sanitizeDemoUserDisplay(user);
     return {
       ...saved,
       record_count: saved.record_count ?? saved.filters_used?.record_count ?? resolvedCount ?? null,
-      faculty_name: saved.faculty_name || user.name || `User #${user.user_id}`,
+      faculty_name: saved.faculty_name || displayUser.name || `User #${user.user_id}`,
     };
   },
 
@@ -167,19 +191,21 @@ const reportService = {
     }
 
     const logs = await db.getReportLogs();
-
-    // Non-admin staff see only their own exported report logs
-    const scopedLogs = (userRole === ROLES.HOD || userRole === ROLES.COORDINATOR)
-      ? (logs || []).filter(log => Number(log.generated_by) === Number(user.user_id))
-      : (logs || []);
+    const actorIsDemo = isDemoAccount(user);
 
     const usersMap = new Map();
-    if (typeof db.getUsers === 'function' && scopedLogs.some((l) => !l.faculty_name)) {
+    const usersObjMap = new Map();
+    let usersScopeMap = new Map();
+    if (typeof db.getUsers === 'function') {
       try {
         const users = await db.getUsers();
+        usersScopeMap = buildUsersScopeMap(users);
         if (Array.isArray(users)) {
           users.forEach((u) => {
-            if (u?.user_id != null) usersMap.set(Number(u.user_id), u.name || '');
+            if (u?.user_id != null) {
+              usersObjMap.set(Number(u.user_id), u);
+              usersMap.set(Number(u.user_id), sanitizeDemoUserDisplay(u).name || '');
+            }
           });
         }
       } catch {
@@ -187,15 +213,33 @@ const reportService = {
       }
     }
 
-    return scopedLogs.map((log) => ({
-      ...log,
-      record_count: log.record_count ?? log.filters_used?.record_count ?? null,
-      faculty_name:
-        log.faculty_name ||
+    // Isolate demo and real logs across all staff roles (including Admin)
+    const envScopedLogs = (logs || []).filter(
+      (log) => resolveRecordDemoScope(log, usersScopeMap) === actorIsDemo
+    );
+
+    // Non-admin staff see only their own exported report logs
+    const scopedLogs = (userRole === ROLES.HOD || userRole === ROLES.COORDINATOR)
+      ? envScopedLogs.filter(log => Number(log.generated_by) === Number(user.user_id))
+      : envScopedLogs;
+
+    return scopedLogs.map((log) => {
+      const logIsDemo = actorIsDemo || resolveRecordDemoScope(log, usersScopeMap);
+      const rawCreator = usersObjMap.get(Number(log.generated_by));
+      const cleanActorName = sanitizeDemoUserDisplay(user)?.name;
+      const resolvedFacultyName =
+        (log.faculty_name ? (logIsDemo ? sanitizeDemoUserDisplay({ name: log.faculty_name, is_demo: true }).name : log.faculty_name) : null) ||
+        (rawCreator ? sanitizeDemoUserDisplay(rawCreator).name : null) ||
         usersMap.get(Number(log.generated_by)) ||
-        (Number(log.generated_by) === Number(user?.user_id) ? user?.name : null) ||
-        `Staff #${log.generated_by}`,
-    }));
+        (Number(log.generated_by) === Number(user?.user_id) ? cleanActorName : null) ||
+        `Staff #${log.generated_by}`;
+
+      return {
+        ...log,
+        record_count: log.record_count ?? log.filters_used?.record_count ?? null,
+        faculty_name: resolvedFacultyName,
+      };
+    });
   },
 };
 

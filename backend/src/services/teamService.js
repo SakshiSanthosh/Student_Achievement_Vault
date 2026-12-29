@@ -1,6 +1,12 @@
 const db = require('../integrations/supabase/db');
 const { ROLES, normalizeRole } = require('../constants/roles');
 const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
+const {
+  isDemoAccount,
+  assertSameDemoScope,
+  stripDemoDisplayMarkers,
+  sanitizeDemoUserDisplay,
+} = require('../utils/demoScope');
 
 const teamService = {
   async createTeam(payload, creatorUser) {
@@ -30,6 +36,11 @@ const teamService = {
       if (!candidate.is_active) {
         throw Object.assign(new Error(`Cannot add member ${candidate.name}: Account is inactive.`), { statusCode: 400 });
       }
+      assertSameDemoScope(
+        candidate,
+        creatorUser,
+        'Access denied: Cannot add a collaborator across demo and real environments.'
+      );
       if (normalizeRole(candidate.role) !== ROLES.STUDENT) {
         throw Object.assign(
           new Error(`Cannot add user ${candidate.name}: Collaborators must be active students.`),
@@ -39,7 +50,7 @@ const teamService = {
     }
 
     // 1. Create Team record
-    const team = await db.createTeam(teamName, creatorUser.user_id);
+    const team = await db.createTeam(teamName, creatorUser.user_id, isDemoAccount(creatorUser));
 
     // 2. Add Creator as Team Lead
     await db.addTeamMember(team.team_id, creatorUser.user_id);
@@ -63,6 +74,8 @@ const teamService = {
     }
 
     const userRole = normalizeRole(user?.role);
+    const hasDemoMember = members.some((m) => isDemoAccount(m.users || m));
+    assertSameDemoScope({ is_demo: hasDemoMember }, user, 'Access denied: Cross-environment team access is prohibited.');
 
     if (userRole === ROLES.STUDENT) {
       const isMember = members.some(m => m.student_id === user.user_id);
@@ -116,14 +129,31 @@ const teamService = {
       }
     }
 
+    const displayMembers = hasDemoMember
+      ? members.map((m) => ({
+          ...m,
+          ...(m.users ? { users: sanitizeDemoUserDisplay({ ...m.users, is_demo: true }) } : {}),
+        }))
+      : members;
+
     return {
       team_id: teamId,
-      members,
+      members: displayMembers,
     };
   },
 
   async getUserTeams(userId) {
-    return await db.getUserTeams(userId);
+    const teams = await db.getUserTeams(userId);
+    if (!Array.isArray(teams)) return teams;
+    return teams.map((t) =>
+      isDemoAccount(t) || isDemoAccount(t?.teams)
+        ? {
+            ...t,
+            ...(t.team_name ? { team_name: stripDemoDisplayMarkers(t.team_name) } : {}),
+            ...(t.teams ? { teams: { ...t.teams, team_name: stripDemoDisplayMarkers(t.teams.team_name) } } : {}),
+          }
+        : t
+    );
   },
 };
 

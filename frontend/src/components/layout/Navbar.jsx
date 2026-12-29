@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { UserAvatar } from '../common/UserAvatar';
+import { sanitizeDemoDisplayText, sanitizeDemoCodeText } from '../../utils/authSessionHelpers';
 import {
   Menu,
   LogOut,
@@ -90,15 +91,15 @@ export const Navbar = ({ onToggleSidebar }) => {
             >
               <div className="w-9 h-9 rounded-full ring-2 ring-maroon-700/20 overflow-hidden bg-slate-100 shrink-0">
                 <UserAvatar
-                  src={user?.photo_url}
-                  name={user?.name || 'User Profile'}
+                  src={role === 'STUDENT' ? user?.photo_url : null}
+                  name={sanitizeDemoDisplayText(user?.name) || 'User Profile'}
                   className="w-full h-full rounded-full"
                 />
               </div>
 
               <div className="hidden md:flex flex-col text-left">
                 <span className="text-xs font-bold text-slate-800 leading-tight">
-                  {user?.name || 'Authenticated User'}
+                  {sanitizeDemoDisplayText(user?.name) || 'Authenticated User'}
                 </span>
                 <span className={`inline-block px-1.5 py-0.2 mt-0.5 text-[10px] font-bold rounded-full border self-start ${roleBadgeStyles}`}>
                   {roleDisplay}
@@ -114,10 +115,10 @@ export const Navbar = ({ onToggleSidebar }) => {
                 onMouseLeave={() => setProfileOpen(false)}
               >
                 <div className="px-4 py-2 border-b border-slate-100">
-                  <p className="text-xs font-bold text-slate-900 truncate">{user?.name}</p>
+                  <p className="text-xs font-bold text-slate-900 truncate">{sanitizeDemoDisplayText(user?.name)}</p>
                   <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
                   <span className={`inline-block px-2 py-0.5 mt-1.5 text-[10px] font-bold rounded-full border ${roleBadgeStyles}`}>
-                    {roleDisplay} • {user?.usn_or_emp_id}
+                    {roleDisplay} • {sanitizeDemoCodeText(user?.usn_or_emp_id)}
                   </span>
                 </div>
 

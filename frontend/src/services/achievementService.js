@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { matchesAchievementYear, matchesDepartmentFilter } from '../utils/authSessionHelpers';
 
 function notifyUpdate() {
   window.dispatchEvent(new CustomEvent('vault_storage_update', { detail: { key: 'API_SYNC' } }));
@@ -9,8 +10,12 @@ export const achievementService = {
     const params = new URLSearchParams();
     if (filters.status && filters.status !== 'All') params.set('status', filters.status);
     if (filters.category_id) params.set('category_id', String(filters.category_id));
+    if (filters.dept_id) params.set('dept_id', String(filters.dept_id));
+    if (filters.department && filters.department !== 'All') params.set('department', filters.department);
     if (filters.level && filters.level !== 'All') params.set('level', filters.level);
     if (filters.student_id) params.set('student_id', String(filters.student_id));
+    const rawYr = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
+    if (rawYr && rawYr !== 'All') params.set('achievement_year', String(rawYr));
 
     const qs = params.toString();
     let list = await apiClient.get(`/achievements${qs ? `?${qs}` : ''}`);
@@ -20,7 +25,10 @@ export const achievementService = {
       list = list.filter(a => (a.category || '').toLowerCase() === filters.category.toLowerCase());
     }
     if (filters.department && filters.department !== 'All') {
-      list = list.filter(a => a.student_dept === filters.department);
+      list = list.filter(a => matchesDepartmentFilter(a, filters.department));
+    }
+    if (rawYr && rawYr !== 'All') {
+      list = list.filter(a => matchesAchievementYear(a, rawYr));
     }
     if (filters.search && filters.search.trim()) {
       const q = filters.search.trim().toLowerCase();

@@ -17,6 +17,20 @@ function isMissingApprovalColumnError(error) {
   );
 }
 
+function isMissingDemoColumnError(error) {
+  return Boolean(
+    error &&
+    (error.code === '42703' || error.code === 'PGRST204') &&
+    /is_demo/i.test(error.message || '')
+  );
+}
+
+function stripDemoColumns(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const { is_demo: _omittedDemo, ...rest } = payload;
+  return rest;
+}
+
 function isMissingDepartmentJoinError(error) {
   return Boolean(
     error &&
@@ -37,14 +51,22 @@ function normalizeUserDepartmentRow(row) {
 }
 
 async function runUserSelectWithFallbacks(executeQuery) {
-  let res = await executeQuery(USER_WITH_DEPT_FULL_COLUMNS, true);
+  const tryWithDemoFlag = async (cols, supportsApprovalStatus) => {
+    let res = await executeQuery(`${cols}, is_demo`, supportsApprovalStatus, true);
+    if (isMissingDemoColumnError(res.error)) {
+      res = await executeQuery(cols, supportsApprovalStatus, false);
+    }
+    return res;
+  };
+
+  let res = await tryWithDemoFlag(USER_WITH_DEPT_FULL_COLUMNS, true);
   if (isMissingApprovalColumnError(res.error)) {
-    res = await executeQuery(USER_WITH_DEPT_BASE_COLUMNS, false);
+    res = await tryWithDemoFlag(USER_WITH_DEPT_BASE_COLUMNS, false);
   }
   if (isMissingDepartmentJoinError(res.error)) {
-    res = await executeQuery(USER_FULL_COLUMNS, true);
+    res = await tryWithDemoFlag(USER_FULL_COLUMNS, true);
     if (isMissingApprovalColumnError(res.error)) {
-      res = await executeQuery(USER_BASE_COLUMNS, false);
+      res = await tryWithDemoFlag(USER_BASE_COLUMNS, false);
     }
   }
   return res;
@@ -110,11 +132,14 @@ const db = {
 
   async getUsers(filters = {}) {
     if (!client()) return [];
-    const { data, error } = await runUserSelectWithFallbacks(async (cols, supportsApprovalStatus) => {
+    const { data, error } = await runUserSelectWithFallbacks(async (cols, supportsApprovalStatus, supportsDemoCol) => {
       let query = client().from('users').select(cols);
       if (filters.role) query = query.eq('role', filters.role);
       if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
       if (filters.dept_id) query = query.eq('dept_id', filters.dept_id);
+      if (typeof filters.is_demo === 'boolean' && supportsDemoCol) {
+        query = query.eq('is_demo', filters.is_demo);
+      }
       if (filters.approval_status && supportsApprovalStatus) {
         query = query.eq('approval_status', filters.approval_status);
       }
@@ -136,9 +161,12 @@ const db = {
       .select()
       .single();
 
-    if (isMissingApprovalColumnError(error)) {
-      const { approval_status, approved_by, approved_at, rejection_reason, ...compat } = userData;
-      const retry = await client().from('users').insert([compat]).select().single();
+    if (isMissingDemoColumnError(error) || isMissingApprovalColumnError(error)) {
+      const { approval_status, approved_by, approved_at, rejection_reason, is_demo, ...compat } = userData;
+      const retryPayload = isMissingApprovalColumnError(error)
+        ? (isMissingDemoColumnError(error) ? compat : (is_demo !== undefined ? { ...compat, is_demo } : compat))
+        : stripDemoColumns(userData);
+      const retry = await client().from('users').insert([retryPayload]).select().single();
       data = retry.data;
       error = retry.error;
     }
@@ -159,12 +187,15 @@ const db = {
       .select()
       .single();
 
-    if (isMissingApprovalColumnError(error)) {
-      const { approval_status, approved_by, approved_at, rejection_reason, ...compat } = updates;
-      if (Object.keys(compat).length === 0) {
+    if (isMissingDemoColumnError(error) || isMissingApprovalColumnError(error)) {
+      const { approval_status, approved_by, approved_at, rejection_reason, is_demo, ...compat } = updates;
+      const retryUpdates = isMissingApprovalColumnError(error)
+        ? (isMissingDemoColumnError(error) ? compat : (is_demo !== undefined ? { ...compat, is_demo } : compat))
+        : stripDemoColumns(updates);
+      if (Object.keys(retryUpdates).length === 0) {
         return await this.getUserById(userId);
       }
-      const retry = await client().from('users').update(compat).eq('user_id', userId).select().single();
+      const retry = await client().from('users').update(retryUpdates).eq('user_id', userId).select().single();
       data = retry.data;
       error = retry.error;
     }
@@ -256,7 +287,7 @@ const db = {
       legacy_achievement_id, place, data_source, remarks, team_id,
       organization_name, stage_photo_file_id
     `;
-    const withYearAndTeamCols = `${baseCols}, achievement_year, teams(team_name)`;
+    const withYearAndTeamCols = `${baseCols}, achievement_year, is_demo, teams(team_name)`;
 
     const normalizeAchievementRow = (row) => {
       if (!row || typeof row !== 'object') return row;
@@ -267,7 +298,7 @@ const db = {
       };
     };
 
-    const executeList = async (selectCols, applyYearFilter = true) => {
+    const executeList = async (selectCols, applyYearFilter = true, applyDemoFilter = true) => {
       let query = client().from('achievements').select(selectCols);
 
       if (filters.student_id) {
@@ -318,6 +349,9 @@ const db = {
       if (filters.status) query = query.eq('status', filters.status);
       if (filters.level) query = query.eq('level', filters.level);
       if (filters.team_id) query = query.eq('team_id', filters.team_id);
+      if (applyDemoFilter && typeof filters.is_demo === 'boolean') {
+        query = query.eq('is_demo', filters.is_demo);
+      }
 
       const rawYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
       if (
@@ -341,17 +375,61 @@ const db = {
       return await query.order('achievement_id', { ascending: false });
     };
 
-    let { data, error } = await executeList(withYearAndTeamCols, true);
-    if (
-      error &&
-      (error.code === '42703' ||
+    const buildSelectCols = ({ includeYear, includeDemo, includeTeams }) => {
+      const parts = [baseCols];
+      if (includeYear) parts.push('achievement_year');
+      if (includeDemo) parts.push('is_demo');
+      if (includeTeams) parts.push('teams(team_name)');
+      return parts.join(', ');
+    };
+
+    const opts = { includeYear: true, includeDemo: true, includeTeams: true };
+    let data = null;
+    let error = null;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      ({ data, error } = await executeList(
+        buildSelectCols(opts),
+        opts.includeYear,
+        opts.includeDemo
+      ));
+      if (!error) break;
+
+      const msg = error.message || '';
+      const isSchemaMismatch =
+        error.code === '42703' ||
         error.code === 'PGRST204' ||
         error.code === 'PGRST200' ||
-        /achievement_year|teams/i.test(error.message || ''))
-    ) {
-      const retry = await executeList(baseCols, false);
-      data = retry.data;
-      error = retry.error;
+        /achievement_year|teams|is_demo/i.test(msg);
+      if (!isSchemaMismatch) break;
+
+      let changed = false;
+      if (opts.includeDemo && /is_demo/i.test(msg)) {
+        opts.includeDemo = false;
+        changed = true;
+      }
+      if (opts.includeTeams && (/teams/i.test(msg) || error.code === 'PGRST200')) {
+        opts.includeTeams = false;
+        changed = true;
+      }
+      if (opts.includeYear && /achievement_year/i.test(msg)) {
+        opts.includeYear = false;
+        changed = true;
+      }
+      if (!changed) {
+        // Fallback: drop remaining optional columns gracefully if driver message was generic
+        if (opts.includeDemo) {
+          opts.includeDemo = false;
+          changed = true;
+        } else if (opts.includeTeams) {
+          opts.includeTeams = false;
+          changed = true;
+        } else if (opts.includeYear) {
+          opts.includeYear = false;
+          changed = true;
+        }
+      }
+      if (!changed) break;
     }
 
     if (error) {
@@ -428,13 +506,13 @@ const db = {
       .select()
       .single();
 
-    // Fallback if live database lacks optional newer columns (resubmission_* or achievement_year)
+    // Fallback if live database lacks optional newer columns (resubmission_*, achievement_year, or is_demo)
     if (
       error &&
-      (error.code === '42703' || error.code === 'PGRST204' || /resubmission_|achievement_year/i.test(error.message || '')) &&
-      ('resubmission_of_id' in payload || 'resubmission_cycle' in payload || 'achievement_year' in payload)
+      (error.code === '42703' || error.code === 'PGRST204' || /resubmission_|achievement_year|is_demo/i.test(error.message || '')) &&
+      ('resubmission_of_id' in payload || 'resubmission_cycle' in payload || 'achievement_year' in payload || 'is_demo' in payload)
     ) {
-      const { resubmission_of_id, resubmission_cycle, achievement_year, ...compatiblePayload } = payload;
+      const { resubmission_of_id, resubmission_cycle, achievement_year, is_demo, ...compatiblePayload } = payload;
       const retry = await client()
         .from('achievements')
         .insert([compatiblePayload])
@@ -546,17 +624,27 @@ const db = {
   // =========================================================================
   // TEAMS & TEAM MEMBERS
   // =========================================================================
-  async createTeam(teamName, createdBy) {
+  async createTeam(teamName, createdBy, isDemo = false) {
     if (!client()) return null;
-    const { data, error } = await client()
+    const insertTeam = {
+      team_name: teamName,
+      created_by: createdBy,
+      created_at: new Date().toISOString(),
+      is_demo: Boolean(isDemo),
+    };
+    let { data, error } = await client()
       .from('teams')
-      .insert([{
-        team_name: teamName,
-        created_by: createdBy,
-        created_at: new Date().toISOString(),
-      }])
+      .insert([insertTeam])
       .select()
       .single();
+
+    if (error && isMissingDemoColumnError(error)) {
+      ({ data, error } = await client()
+        .from('teams')
+        .insert([stripDemoColumns(insertTeam)])
+        .select()
+        .single());
+    }
 
     if (error) throw error;
     return data;
@@ -655,15 +743,28 @@ const db = {
       _theme: templateData.theme || null,
       _category: templateData.category || 'General',
     };
-    const { data, error } = await client()
+    const templateInsert = {
+      template_name: templateData.template_name,
+      layout_config: mergedLayoutConfig,
+      is_active: templateData.is_active !== undefined ? Boolean(templateData.is_active) : true,
+      ...(templateData.created_by !== undefined ? { created_by: templateData.created_by } : {}),
+      ...(templateData.is_demo !== undefined ? { is_demo: Boolean(templateData.is_demo) } : {}),
+    };
+    let { data, error } = await client()
       .from('poster_templates')
-      .insert([{
-        template_name: templateData.template_name,
-        layout_config: mergedLayoutConfig,
-        is_active: templateData.is_active !== undefined ? Boolean(templateData.is_active) : true,
-      }])
+      .insert([templateInsert])
       .select()
       .single();
+
+    if (isMissingDemoColumnError(error) && 'is_demo' in templateInsert) {
+      const retry = await client()
+        .from('poster_templates')
+        .insert([stripDemoColumns(templateInsert)])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) throw error;
     return this._normalizeTemplateRow(data);
@@ -747,19 +848,31 @@ const db = {
 
   async createPoster(posterData) {
     if (!client()) return null;
-    const { data, error } = await client()
+    const posterInsert = {
+      achievement_id: posterData.achievement_id,
+      template_id: posterData.template_id,
+      generated_by: posterData.generated_by,
+      edit_data: posterData.edit_data,
+      poster_file_id: posterData.poster_file_id || null,
+      generated_at: new Date().toISOString(),
+      last_edited_at: new Date().toISOString(),
+      ...(posterData.is_demo !== undefined ? { is_demo: Boolean(posterData.is_demo) } : {}),
+    };
+    let { data, error } = await client()
       .from('posters')
-      .insert([{
-        achievement_id: posterData.achievement_id,
-        template_id: posterData.template_id,
-        generated_by: posterData.generated_by,
-        edit_data: posterData.edit_data,
-        poster_file_id: posterData.poster_file_id || null,
-        generated_at: new Date().toISOString(),
-        last_edited_at: new Date().toISOString(),
-      }])
+      .insert([posterInsert])
       .select()
       .single();
+
+    if (isMissingDemoColumnError(error) && 'is_demo' in posterInsert) {
+      const retry = await client()
+        .from('posters')
+        .insert([stripDemoColumns(posterInsert)])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) throw error;
     return {
@@ -828,18 +941,30 @@ const db = {
   // =========================================================================
   // REPORT LOG
   // =========================================================================
-  async logReport({ generatedBy, reportType = 'ACHIEVEMENT_EXPORT', format, filtersApplied = {}, filtersUsed }) {
+  async logReport({ generatedBy, reportType = 'ACHIEVEMENT_EXPORT', format, filtersApplied = {}, filtersUsed, is_demo }) {
     if (!client()) return null;
-    const { data, error } = await client()
+    const insertRow = {
+      format: format || reportType || 'ACHIEVEMENT_EXPORT',
+      generated_by: generatedBy,
+      filters_used: filtersUsed || filtersApplied || {},
+      generated_at: new Date().toISOString(),
+      ...(typeof is_demo === 'boolean' ? { is_demo } : {}),
+    };
+    let { data, error } = await client()
       .from('report_log')
-      .insert([{
-        format: format || reportType || 'ACHIEVEMENT_EXPORT',
-        generated_by: generatedBy,
-        filters_used: filtersUsed || filtersApplied || {},
-        generated_at: new Date().toISOString(),
-      }])
+      .insert([insertRow])
       .select()
       .single();
+
+    if (isMissingDemoColumnError(error) && 'is_demo' in insertRow) {
+      const retry = await client()
+        .from('report_log')
+        .insert([stripDemoColumns(insertRow)])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) throw error;
     return data;
@@ -945,20 +1070,37 @@ const db = {
   /**
    * Returns active users eligible to become category coordinators (Faculty, Coordinator, Admin).
    */
-  async getEligibleCoordinators() {
+  async getEligibleCoordinators(isDemoFilter = undefined) {
     if (!client()) return [];
-    const { data, error } = await client()
+    let res = await client()
       .from('users')
-      .select('user_id, name, email, usn_or_emp_id, role, dept_id, is_active')
+      .select('user_id, name, email, usn_or_emp_id, role, dept_id, is_active, is_demo')
       .in('role', ['Coordinator', 'Faculty', 'Admin'])
       .eq('is_active', true)
       .order('name', { ascending: true });
 
-    if (error) {
-      logger.error('Error fetching eligible coordinators', error);
-      throw error;
+    if (isMissingDemoColumnError(res.error)) {
+      res = await client()
+        .from('users')
+        .select('user_id, name, email, usn_or_emp_id, role, dept_id, is_active')
+        .in('role', ['Coordinator', 'Faculty', 'Admin'])
+        .eq('is_active', true)
+        .order('name', { ascending: true });
     }
-    return data || [];
+
+    if (res.error) {
+      logger.error('Error fetching eligible coordinators', res.error);
+      throw res.error;
+    }
+    const list = res.data || [];
+    if (typeof isDemoFilter === 'boolean') {
+      return list.filter((u) =>
+        typeof u.is_demo === 'boolean'
+          ? u.is_demo === isDemoFilter
+          : (/^(?:4MW99DM\d{3}|DEMO-[A-Z]+-\d+)$/i.test(String(u.usn_or_emp_id || '').trim()) === isDemoFilter)
+      );
+    }
+    return list;
   },
 
   /**
@@ -1117,11 +1259,21 @@ const db = {
 
   async createParticipation(record) {
     if (!client()) return null;
-    const { data, error } = await client()
+    let { data, error } = await client()
       .from('participations')
       .insert([record])
       .select('*, categories(category_name)')
       .single();
+
+    if (isMissingDemoColumnError(error) && record && 'is_demo' in record) {
+      const retry = await client()
+        .from('participations')
+        .insert([stripDemoColumns(record)])
+        .select('*, categories(category_name)')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       if (

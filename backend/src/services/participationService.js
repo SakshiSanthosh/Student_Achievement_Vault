@@ -12,6 +12,12 @@ const {
   validateUpdateParticipation,
 } = require('../validators/participationValidator');
 const logger = require('../utils/logger');
+const {
+  isDemoAccount,
+  resolveRecordDemoScope,
+  stripDemoDisplayMarkers,
+  sanitizeDemoUserDisplay,
+} = require('../utils/demoScope');
 
 function assertOwnedCertificateRef(fileRef, user, existingRef = null) {
   if (!fileRef || normalizeRole(user?.role) === ROLES.ADMIN) return;
@@ -96,18 +102,25 @@ async function hydrateParticipationRecord(row, usersMap = null, deptsMap = null)
   }
 
   let members = [];
+  const partIsDemo = resolveRecordDemoScope(row, localUsersMap);
   if (row.team_id && db.getTeamMembers) {
     try {
       const teamRows = await db.getTeamMembers(row.team_id);
       if (Array.isArray(teamRows) && teamRows.length > 0) {
-        members = teamRows.map((m) => ({
-          user_id: m.student_id,
-          name: m.users?.name || localUsersMap?.get(m.student_id)?.name || '',
-          usn: m.users?.usn_or_emp_id || localUsersMap?.get(m.student_id)?.usn_or_emp_id || '',
-          email: m.users?.email || localUsersMap?.get(m.student_id)?.email || '',
-          department: m.users?.dept_id ? (localDeptsMap?.get(m.users.dept_id) || '') : '',
-          is_lead: Number(m.student_id) === Number(row.student_id),
-        }));
+        members = teamRows.map((m) => {
+          const rawMemberUser = m.users || localUsersMap?.get(m.student_id);
+          const cleanMember = rawMemberUser && (partIsDemo || isDemoAccount(rawMemberUser))
+            ? sanitizeDemoUserDisplay({ ...rawMemberUser, is_demo: true })
+            : rawMemberUser;
+          return {
+            user_id: m.student_id,
+            name: cleanMember?.name || '',
+            usn: cleanMember?.usn_or_emp_id || '',
+            email: cleanMember?.email || '',
+            department: cleanMember?.dept_id ? (localDeptsMap?.get(cleanMember.dept_id) || '') : '',
+            is_lead: Number(m.student_id) === Number(row.student_id),
+          };
+        });
       }
     } catch (e) {
       logger.warn(`Failed team member lookup for participation ${row.participation_id}:`, e.message);
@@ -119,6 +132,10 @@ async function hydrateParticipationRecord(row, usersMap = null, deptsMap = null)
 
   return {
     ...row,
+    ...(partIsDemo ? {
+      event_name: stripDemoDisplayMarkers(row.event_name),
+      ...(row.team_name ? { team_name: stripDemoDisplayMarkers(row.team_name) } : {}),
+    } : {}),
     record_type: 'Participation',
     requires_verification: false,
     verification_status: 'Recorded',
@@ -251,6 +268,7 @@ const participationService = {
       place: payload.place ? payload.place.trim() : null,
       description: payload.description ? payload.description.trim() : '',
       certificate_file_id: certRef,
+      ...(isDemoAccount(user) ? { is_demo: true } : {}),
     };
 
     const created = await db.createParticipation(newRecord);

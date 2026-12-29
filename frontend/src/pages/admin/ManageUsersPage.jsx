@@ -36,6 +36,7 @@ export const ManageUsersPage = () => {
   // Filters
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
+  const [deptFilter, setDeptFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
 
   // Add / Edit Modal state
@@ -143,18 +144,19 @@ export const ManageUsersPage = () => {
     return users.filter(u => {
       const matchSearch =
         !search.trim() ||
-        u.name.toLowerCase().includes(search.toLowerCase()) ||
+        (u.name && u.name.toLowerCase().includes(search.toLowerCase())) ||
         (u.usn_or_emp_id && u.usn_or_emp_id.toLowerCase().includes(search.toLowerCase())) ||
-        u.email.toLowerCase().includes(search.toLowerCase());
+        (u.email && u.email.toLowerCase().includes(search.toLowerCase()));
 
       const matchRole = roleFilter === 'All' || u.role === roleFilter;
+      const matchDept = deptFilter === 'All' || (u.department || u.dept_name) === deptFilter;
       const matchStatus =
         statusFilter === 'All' ||
         (statusFilter === 'Active' ? u.is_active : !u.is_active);
 
-      return matchSearch && matchRole && matchStatus;
+      return matchSearch && matchRole && matchDept && matchStatus;
     });
-  }, [users, search, roleFilter, statusFilter]);
+  }, [users, search, roleFilter, deptFilter, statusFilter]);
 
   const handleOpenAdd = () => {
     setEditingUser(null);
@@ -249,7 +251,7 @@ export const ManageUsersPage = () => {
       render: (row) => (
         <div className="flex items-center gap-3">
           <UserAvatar
-            src={row.photo_url}
+            src={String(row.role || '').toUpperCase() === 'STUDENT' ? row.photo_url : null}
             name={row.name}
             className="w-8 h-8 rounded-full ring-1 ring-slate-200"
           />
@@ -435,6 +437,18 @@ export const ManageUsersPage = () => {
         </select>
 
         <select
+          value={deptFilter}
+          onChange={(e) => setDeptFilter(e.target.value)}
+          aria-label="Filter users by department"
+          className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium"
+        >
+          <option value="All">All Departments</option>
+          {departments.map((d) => (
+            <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+          ))}
+        </select>
+
+        <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium"
@@ -444,11 +458,12 @@ export const ManageUsersPage = () => {
           <option value="Inactive">Inactive Only</option>
         </select>
 
-        {(search || roleFilter !== 'All' || statusFilter !== 'All') && (
+        {(search || roleFilter !== 'All' || deptFilter !== 'All' || statusFilter !== 'All') && (
           <button
             onClick={() => {
               setSearch('');
               setRoleFilter('All');
+              setDeptFilter('All');
               setStatusFilter('All');
             }}
             className="text-xs text-rose-600 hover:bg-rose-50 px-2 py-1.5 rounded-lg transition"

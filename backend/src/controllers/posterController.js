@@ -10,7 +10,7 @@ const posterController = {
    */
   async getTemplates(req, res, next) {
     try {
-      const data = await posterService.getTemplates();
+      const data = await posterService.getTemplates(req.user);
       successResponse(res, data);
     } catch (err) {
       next(err);

@@ -10,6 +10,8 @@ import {
   getAchievementYearOptions,
   getAchievementYearValue,
   matchesAchievementYear,
+  matchesDepartmentFilter,
+  buildDepartmentOptions,
 } from '../../utils/authSessionHelpers';
 import { StatusChip } from '../../components/common/StatusChip';
 import { DataTable } from '../../components/tables/DataTable';
@@ -64,9 +66,19 @@ export const ReportsPage = () => {
     }
   }, [isHod, hodDeptName]);
 
+  const hodScopedAchievements = useMemo(
+    () => filterHodDepartmentAchievements(achievements, user, departments),
+    [achievements, user, departments]
+  );
+
+  const departmentOptions = useMemo(
+    () => buildDepartmentOptions(departments, hodScopedAchievements),
+    [departments, hodScopedAchievements]
+  );
+
   const availableYears = useMemo(() => {
-    return getAchievementYearOptions(achievements);
-  }, [achievements]);
+    return getAchievementYearOptions(hodScopedAchievements);
+  }, [hodScopedAchievements]);
 
   const loadData = async () => {
     setLoading(true);
@@ -74,9 +86,9 @@ export const ReportsPage = () => {
     try {
       const [achs, logs, depts, cats] = await Promise.all([
         achievementService.getAchievements(),
-        reportService.getReportLogs(),
-        userService.getDepartments(),
-        userService.getCategories(),
+        reportService.getReportLogs().catch(() => []),
+        userService.getDepartments().catch(() => []),
+        userService.getCategories().catch(() => []),
       ]);
       setAchievements(Array.isArray(achs) ? achs : []);
       setReportLogs(Array.isArray(logs) ? logs : []);
@@ -99,14 +111,14 @@ export const ReportsPage = () => {
 
   // Filtered dataset for report
   const filteredData = useMemo(() => {
-    const base = filterHodDepartmentAchievements(achievements, user, departments);
-    return base.filter((a) => {
-      const matchCat = category === 'All' || a.category === category;
-      const matchDept = department === 'All' || a.student_dept === department;
-      const matchLevel = level === 'All' || a.level === level;
-      const matchStatus = status === 'All' || a.status === status;
+    return hodScopedAchievements.filter((a) => {
+      const matchCat = category === 'All' || String(a.category || '').toLowerCase() === String(category).toLowerCase();
+      const matchDept = matchesDepartmentFilter(a, department, departmentOptions);
+      const matchLevel = level === 'All' || String(a.level || '').toLowerCase() === String(level).toLowerCase();
+      const matchStatus = status === 'All' || String(a.status || '').toLowerCase() === String(status).toLowerCase();
       const matchYear = matchesAchievementYear(a, year);
-      const matchType = type === 'All' || (a.type || 'Individual') === type;
+      const achType = a.type || (a.team_id || (Array.isArray(a.members) && a.members.length > 1) ? 'Team' : 'Individual');
+      const matchType = type === 'All' || String(achType).toLowerCase() === String(type).toLowerCase();
 
       const members = Array.isArray(a.members) && a.members.length > 0
         ? a.members
@@ -128,7 +140,7 @@ export const ReportsPage = () => {
 
       return matchCat && matchDept && matchLevel && matchStatus && matchYear && matchType && matchName && matchUsn;
     });
-  }, [achievements, user, departments, category, department, level, status, year, type, studentName, usn]);
+  }, [hodScopedAchievements, category, department, departmentOptions, level, status, year, type, studentName, usn]);
 
   const displayedLogs = useMemo(() => {
     if (userRoleUpper !== 'ADMIN') {
@@ -138,7 +150,7 @@ export const ReportsPage = () => {
   }, [reportLogs, user, userRoleUpper]);
 
   const hasActiveFilters = Boolean(
-    department !== 'All' ||
+    (!isHod && department !== 'All') ||
     category !== 'All' ||
     level !== 'All' ||
     status !== 'All' ||
@@ -380,8 +392,8 @@ export const ReportsPage = () => {
               className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-maroon-500 focus:outline-hidden disabled:opacity-75 disabled:cursor-not-allowed"
             >
               {!isHod && <option value="All">All Departments</option>}
-              {departments.map((d) => (
-                <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+              {departmentOptions.map((d) => (
+                <option key={d.dept_id || d.dept_name} value={d.dept_name}>{d.dept_name}</option>
               ))}
             </select>
           </div>
@@ -568,7 +580,7 @@ export const ReportsPage = () => {
               <Filter className="w-3.5 h-3.5 text-maroon-700" />
               Active Filters:
             </span>
-            {department !== 'All' && (
+            {!isHod && department !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 shadow-xs">
                 Dept: {department}
                 <button type="button" onClick={() => setDepartment('All')} className="text-slate-400 hover:text-slate-700 cursor-pointer">

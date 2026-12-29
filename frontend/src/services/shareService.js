@@ -1,6 +1,7 @@
 import { getFromStorage, saveToStorage } from './storage';
 import { achievementService } from './achievementService';
 import { apiClient } from './apiClient';
+import { sanitizeDemoDisplayText } from '../utils/authSessionHelpers';
 
 const SHARE_HISTORY_KEY = 'smvitm_vault_share_history';
 
@@ -14,12 +15,14 @@ export const getDefaultCaption = (poster) => {
   const d = poster.edit_data;
 
   const isTeam = d.type === 'Team';
+  const cleanStudentName = sanitizeDemoDisplayText(d.studentName || '');
+  const cleanTeamName = sanitizeDemoDisplayText(d.teamName || '');
   const nameOrTeam = isTeam
-    ? (d.teamName ? `Team "${d.teamName}" (${d.studentName})` : d.studentName)
-    : d.studentName;
+    ? (cleanTeamName ? `Team "${cleanTeamName}" (${cleanStudentName})` : cleanStudentName)
+    : cleanStudentName;
 
   const position = d.position || 'an outstanding achievement';
-  const title = d.title || 'the event';
+  const title = sanitizeDemoDisplayText(d.title || '') || 'the event';
   const level = d.level || '';
   const department = d.department || 'SMVITM';
   const levelSuffix = level ? ` (${level})` : '';

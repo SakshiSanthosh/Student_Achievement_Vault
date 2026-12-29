@@ -4,6 +4,7 @@ const env = require('../config/env');
 const { ROLES, normalizeRole } = require('../constants/roles');
 const logger = require('../utils/logger');
 const { enrichUserProfile } = require('../utils/userEnrichment');
+const { assertSameDemoScope, sanitizeDemoUserDisplay } = require('../utils/demoScope');
 
 const USN_PATTERN = /^4MW\d{2}[A-Z]{2}\d{3}$/i;
 
@@ -352,6 +353,7 @@ const authService = {
         year_of_study: yearOfStudy,
         photo_file_id: safeInitialPhoto,
         is_active: true,
+        is_demo: false,
         approval_status: 'Approved',
         created_at: new Date().toISOString(),
       });
@@ -627,6 +629,11 @@ const authService = {
     if (!targetUser) {
       throw Object.assign(new Error('Target user not found.'), { statusCode: 404 });
     }
+    assertSameDemoScope(
+      targetUser,
+      actorUser,
+      'Access denied: You cannot reset passwords for accounts in another environment.'
+    );
 
     if (!targetUser.auth_id) {
       throw Object.assign(
@@ -648,8 +655,9 @@ const authService = {
       throw Object.assign(new Error(error.message || 'Password reset failed.'), { statusCode: 500 });
     }
 
+    const displayTarget = sanitizeDemoUserDisplay(targetUser);
     logger.info(`Admin user_id ${actorUser.user_id} reset password for user_id ${targetUserId}`);
-    return { success: true, message: `Password reset successfully for ${targetUser.name}.` };
+    return { success: true, message: `Password reset successfully for ${displayTarget.name}.` };
   },
 };
 

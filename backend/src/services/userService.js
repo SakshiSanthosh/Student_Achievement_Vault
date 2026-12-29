@@ -2,18 +2,30 @@ const db = require('../integrations/supabase/db');
 const storageService = require('../integrations/supabase/storageService');
 const { ROLES, normalizeRole } = require('../constants/roles');
 const { enrichUserProfile, enrichUsersList } = require('../utils/userEnrichment');
+const { isDemoAccount, assertSameDemoScope } = require('../utils/demoScope');
 
 const userService = {
-  async getUsers(filters = {}) {
+  async getUsers(filters = {}, actorUser = null) {
     const list = await db.getUsers(filters);
     if (!Array.isArray(list)) return [];
-    return await enrichUsersList(list);
+    const scoped = actorUser
+      ? list.filter((u) => isDemoAccount(u) === isDemoAccount(actorUser))
+      : list;
+    return await enrichUsersList(scoped);
   },
 
   async getUserById(userId, actorUser = null) {
     const user = await db.getUserById(userId);
     if (!user) {
       throw Object.assign(new Error(`User with ID ${userId} not found.`), { statusCode: 404 });
+    }
+
+    if (actorUser) {
+      assertSameDemoScope(
+        user,
+        actorUser,
+        'Access denied: Cross-environment account access is prohibited.'
+      );
     }
 
     const actorRole = actorUser ? normalizeRole(actorUser.role) : null;
@@ -101,10 +113,12 @@ const userService = {
       year_of_study: yearOfStudy,
       photo_file_id: userData.photo_file_id || null,
       is_active: true,
+      is_demo: isDemoAccount(actorUser),
       created_at: new Date().toISOString(),
     };
 
-    return await db.createUser(payload);
+    const created = await db.createUser(payload);
+    return await enrichUserProfile(created);
   },
 
   async updateUser(userId, updates, actorUser) {
@@ -117,7 +131,19 @@ const userService = {
       );
     }
 
+    if (actorUser && typeof db.getUserById === 'function') {
+      const targetUser = await db.getUserById(userId);
+      if (targetUser) {
+        assertSameDemoScope(
+          targetUser,
+          actorUser,
+          'Access denied: You cannot modify accounts from another environment.'
+        );
+      }
+    }
+
     const sanitized = { ...(updates || {}) };
+    delete sanitized.is_demo;
     if (sanitized.name !== undefined) {
       if (typeof sanitized.name !== 'string' || !sanitized.name.trim()) {
         throw Object.assign(new Error('Name cannot be empty.'), { statusCode: 400 });
@@ -189,6 +215,11 @@ const userService = {
     if (!targetUser) {
       throw Object.assign(new Error('User not found.'), { statusCode: 404 });
     }
+    assertSameDemoScope(
+      targetUser,
+      actorUser,
+      'Access denied: You cannot modify activation status for accounts in another environment.'
+    );
 
     const newStatus = !targetUser.is_active;
     return await db.updateUser(userId, { is_active: newStatus });

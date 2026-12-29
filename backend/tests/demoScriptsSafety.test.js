@@ -37,6 +37,19 @@ describe('DEMO_ Seeder & Cleanup Safety Guarantees', () => {
     });
 
     expect(bp.accounts).toHaveLength(10);
+    expect(bp.accounts.every((a) => a.is_demo === true)).toBe(true);
+    expect(bp.accounts.every((a) => !/DEMO[_-]/i.test(a.name) && !/DEMO-/i.test(a.usn_or_emp_id))).toBe(true);
+    expect(bp.achievements.every((a) => !/^DEMO_/i.test(a.title))).toBe(true);
+    expect(bp.teams.every((t) => !/^DEMO_/i.test(t.team_name))).toBe(true);
+    expect(bp.participations.every((p) => !/^DEMO_/i.test(p.event_name))).toBe(true);
+    expect(
+      bp.posterTemplates.every(
+        (t) =>
+          !/^DEMO_/i.test(t.template_name) &&
+          !/\(DEMO\)/i.test(String(t.layout_config?.subHeaderText || '')) &&
+          t.layout_config?._is_demo === true
+      )
+    ).toBe(true);
     const roles = new Set(bp.accounts.map((a) => a.role));
     expect(roles).toEqual(new Set(['Student', 'Coordinator', 'HOD', 'Admin']));
 
@@ -110,13 +123,22 @@ describe('DEMO_ Seeder & Cleanup Safety Guarantees', () => {
       })
     ).toThrow(/SAFETY ABORT/);
 
-    // Valid DEMO_ objects pass
+    // Valid internal is_demo / structural objects pass even without DEMO_ name prefix
     expect(
       assertSafeDemoCleanupCandidate('users', {
         user_id: 999,
-        name: 'DEMO_Aarav Kini',
+        name: 'Aarav Kini',
         email: 'demo.student1@sode-edu.in',
         usn_or_emp_id: '4MW99DM001',
+        is_demo: true,
+      })
+    ).toBe(true);
+
+    expect(
+      assertSafeDemoCleanupCandidate('achievements', {
+        achievement_id: 999,
+        title: 'VTU Inter-Collegiate Badminton Gold',
+        is_demo: true,
       })
     ).toBe(true);
   });

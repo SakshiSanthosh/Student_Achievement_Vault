@@ -1,5 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { jsPDF } from 'jspdf';
+import { sanitizeDemoPosterData } from '../../utils/authSessionHelpers';
+import { drawPosterOnCanvas } from '../../utils/posterRenderer';
 import {
   Download,
   RotateCcw,
@@ -27,39 +29,42 @@ export const PosterCanvas = ({
   const eventPhotoFileInputRef = useRef(null);
 
   // Editable poster state (defaults match original format)
-  const [posterState, setPosterState] = useState(() => ({
-    headerText: initialData?.headerText || 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
-    subHeaderText: initialData?.subHeaderText || 'SMVITM, BANTAKAL',
-    congratsText: initialData?.congratsText || 'HEARTY CONGRATULATIONS',
-    studentName: initialData?.studentName || 'Student Name',
-    studentUsn: initialData?.studentUsn || '4MW24AD055',
-    department: initialData?.department || 'SMVITM, Bantakal',
-    title: initialData?.title || 'National Level Hackathon Winner',
-    position: initialData?.position || 'First Place',
-    level: initialData?.level || 'National Level',
-    date: initialData?.date || '2025-02-15',
-    primaryColor: initialData?.primaryColor || '#8B1A3A',
-    accentColor: initialData?.accentColor || '#D4AF37',
-    bgColor: initialData?.bgColor || '#FAF5F5',
-    textColor: initialData?.textColor || '#1A181B',
-    fontFamily: initialData?.fontFamily || 'Outfit',
-    photoX: initialData?.photoX ?? 400,
-    photoY: initialData?.photoY ?? 390,
-    photoScale: initialData?.photoScale ?? 1.0,
-    photoShape: initialData?.photoShape || 'circle', // 'circle' | 'rounded'
-    photoUrl: initialData?.photoUrl || '',
-    // Team & Event photo options
-    type: initialData?.type || 'Individual',
-    teamName: initialData?.teamName || '',
-    additionalPictures: initialData?.additionalPictures || initialData?.additional_picture_urls || [],
-    photoSource: initialData?.photoSource || (initialData?.eventPhotoUrl ? 'both' : 'profile'), // 'profile' | 'event' | 'both'
-    eventPhotoUrl: initialData?.eventPhotoUrl || (initialData?.additionalPictures?.[0] || ''),
-    eventPhotoX: initialData?.eventPhotoX ?? 400,
-    eventPhotoY: initialData?.eventPhotoY ?? 740,
-    eventPhotoWidth: initialData?.eventPhotoWidth ?? 280,
-    eventPhotoHeight: initialData?.eventPhotoHeight ?? 160,
-    eventPhotoScale: initialData?.eventPhotoScale ?? 1.0,
-  }));
+  const [posterState, setPosterState] = useState(() => {
+    const cleanInit = sanitizeDemoPosterData(initialData || {});
+    return {
+      headerText: cleanInit?.headerText || 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT',
+      subHeaderText: cleanInit?.subHeaderText || 'SMVITM, BANTAKAL',
+      congratsText: cleanInit?.congratsText || 'HEARTY CONGRATULATIONS',
+      studentName: cleanInit?.studentName || 'Student Name',
+      studentUsn: cleanInit?.studentUsn || '4MW24AD055',
+      department: cleanInit?.department || 'SMVITM, Bantakal',
+      title: cleanInit?.title || 'National Level Hackathon Winner',
+      position: cleanInit?.position || 'First Place',
+      level: cleanInit?.level || 'National Level',
+      date: cleanInit?.date || '2025-02-15',
+      primaryColor: cleanInit?.primaryColor || '#8B1A3A',
+      accentColor: cleanInit?.accentColor || '#D4AF37',
+      bgColor: cleanInit?.bgColor || '#FAF5F5',
+      textColor: cleanInit?.textColor || '#1A181B',
+      fontFamily: cleanInit?.fontFamily || 'Outfit',
+      photoX: cleanInit?.photoX ?? 400,
+      photoY: cleanInit?.photoY ?? 390,
+      photoScale: cleanInit?.photoScale ?? 1.0,
+      photoShape: cleanInit?.photoShape || 'circle', // 'circle' | 'rounded'
+      photoUrl: cleanInit?.photoUrl || '',
+      // Team & Event photo options
+      type: cleanInit?.type || 'Individual',
+      teamName: cleanInit?.teamName || '',
+      additionalPictures: cleanInit?.additionalPictures || cleanInit?.additional_picture_urls || [],
+      photoSource: cleanInit?.photoSource || (cleanInit?.eventPhotoUrl ? 'both' : 'profile'), // 'profile' | 'event' | 'both'
+      eventPhotoUrl: cleanInit?.eventPhotoUrl || (cleanInit?.additionalPictures?.[0] || ''),
+      eventPhotoX: cleanInit?.eventPhotoX ?? 400,
+      eventPhotoY: cleanInit?.eventPhotoY ?? 740,
+      eventPhotoWidth: cleanInit?.eventPhotoWidth ?? 280,
+      eventPhotoHeight: cleanInit?.eventPhotoHeight ?? 160,
+      eventPhotoScale: cleanInit?.eventPhotoScale ?? 1.0,
+    };
+  });
 
   // History stack for Undo / Redo
   const [history, setHistory] = useState([posterState]);
@@ -76,17 +81,18 @@ export const PosterCanvas = ({
   const [loadedImg, setLoadedImg] = useState(null);
   const [loadedEventImg, setLoadedEventImg] = useState(null);
 
-  // Sync state if initialData changes externally (e.g. template swap)
+  // Sync state if initialData changes externally (e.g. template swap, edit open, or regenerate)
   useEffect(() => {
     if (initialData) {
+      const cleanInit = sanitizeDemoPosterData(initialData);
       setPosterState((prev) => {
-        const merged = { ...prev, ...initialData };
+        const merged = { ...prev, ...cleanInit };
         setHistory([merged]);
         setHistoryIdx(0);
         return merged;
       });
     }
-  }, [initialData?.template_id, initialData?.achievement_id]);
+  }, [initialData]);
 
   // Load profile photo into Image object
   useEffect(() => {
@@ -181,313 +187,12 @@ export const PosterCanvas = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    const width = 800;
-    const height = 1060;
-
-    // 1. Background
-    ctx.fillStyle = posterState.bgColor || '#FAF5F5';
-    ctx.fillRect(0, 0, width, height);
-
-    // Decorative gradient header block
-    const grad = ctx.createLinearGradient(0, 0, width, 240);
-    grad.addColorStop(0, posterState.primaryColor || '#8B1A3A');
-    grad.addColorStop(1, '#5C1227');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(width, 0);
-    ctx.lineTo(width, 210);
-    ctx.quadraticCurveTo(width / 2, 260, 0, 210);
-    ctx.closePath();
-    ctx.fill();
-
-    // Subtle Gold divider line
-    ctx.strokeStyle = posterState.accentColor || '#D4AF37';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(0, 212);
-    ctx.quadraticCurveTo(width / 2, 262, width, 212);
-    ctx.stroke();
-
-    // 2. Header Text (College Name)
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.font = `bold 18px ${posterState.fontFamily || 'Outfit'}, 'Outfit', sans-serif`;
-    const header = (posterState.headerText || 'SHRI MADHWA VADIRAJA INSTITUTE OF TECHNOLOGY & MANAGEMENT').toUpperCase();
-    ctx.fillText(header, width / 2, 55);
-
-    // College Subheader / Trust
-    ctx.font = `500 12px 'Inter', sans-serif`;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.fillText('A Unit of Shri Sode Vadiraja Mutt Education Trust, Udupi | Accredited by NAAC', width / 2, 80);
-
-    // Department Badge Header
-    ctx.font = `bold 16px ${posterState.fontFamily || 'Outfit'}, 'Outfit', sans-serif`;
-    ctx.fillStyle = posterState.accentColor || '#D4AF37';
-    const subHeader = (posterState.subHeaderText || 'SMVITM, BANTAKAL').toUpperCase();
-    ctx.fillText(subHeader, width / 2, 115);
-
-    // Gold decorative icon/badge pill
-    const congrats = (posterState.congratsText || 'HEARTY CONGRATULATIONS').toUpperCase();
-    const pillText = `★  ${congrats}  ★`;
-    ctx.font = `bold 17px ${posterState.fontFamily || 'Outfit'}, 'Outfit', sans-serif`;
-    const pillWidth = ctx.measureText(pillText).width + 50;
-    ctx.fillStyle = posterState.accentColor || '#D4AF37';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect((width - pillWidth) / 2, 145, pillWidth, 38, 19);
-    } else {
-      ctx.rect((width - pillWidth) / 2, 145, pillWidth, 38);
-    }
-    ctx.fill();
-
-    ctx.fillStyle = '#5C1227';
-    ctx.fillText(pillText, width / 2, 170);
-
-    const showProfile = posterState.photoSource !== 'event';
-    const showEvent = (posterState.photoSource === 'event' || posterState.photoSource === 'both') && Boolean(posterState.eventPhotoUrl);
-
-    // 3. Student Photo Area
-    const photoRadius = 85 * (posterState.photoScale || 1.0);
-    const px = posterState.photoX ?? 400;
-    const py = posterState.photoY ?? 390;
-
-    if (showProfile) {
-      // Outer Glow / Ring
-      ctx.save();
-      ctx.strokeStyle = posterState.accentColor || '#D4AF37';
-      ctx.lineWidth = 7;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
-      ctx.shadowBlur = 16;
-      ctx.shadowOffsetY = 6;
-
-      if (posterState.photoShape === 'circle') {
-        ctx.beginPath();
-        ctx.arc(px, py, photoRadius + 4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(px - photoRadius - 4, py - photoRadius - 4, (photoRadius + 4) * 2, (photoRadius + 4) * 2, 24);
-        } else {
-          ctx.rect(px - photoRadius - 4, py - photoRadius - 4, (photoRadius + 4) * 2, (photoRadius + 4) * 2);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Clip and draw photo
-      ctx.save();
-      ctx.beginPath();
-      if (posterState.photoShape === 'circle') {
-        ctx.arc(px, py, photoRadius, 0, Math.PI * 2);
-      } else {
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(px - photoRadius, py - photoRadius, photoRadius * 2, photoRadius * 2, 20);
-        } else {
-          ctx.rect(px - photoRadius, py - photoRadius, photoRadius * 2, photoRadius * 2);
-        }
-      }
-      ctx.clip();
-
-      if (loadedImg) {
-        ctx.drawImage(
-          loadedImg,
-          px - photoRadius,
-          py - photoRadius,
-          photoRadius * 2,
-          photoRadius * 2
-        );
-      } else {
-        // Fallback silhouette
-        ctx.fillStyle = '#E2E8F0';
-        ctx.fillRect(px - photoRadius, py - photoRadius, photoRadius * 2, photoRadius * 2);
-        ctx.fillStyle = '#94A3B8';
-        ctx.font = 'bold 36px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('PHOTO', px, py + 12);
-      }
-      ctx.restore();
-    }
-
-    // 4. Student Name & Credentials
-    let detailsStartY = showProfile ? py + photoRadius + 50 : 340;
-
-    // Optional Team Name display
-    if (posterState.type === 'Team' && posterState.teamName) {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = posterState.accentColor || '#D4AF37';
-      ctx.font = `bold 14px 'Inter', sans-serif`;
-      ctx.fillText(`TEAM • ${posterState.teamName.toUpperCase()}`, width / 2, detailsStartY - 10);
-      detailsStartY += 18;
-    }
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = posterState.primaryColor || '#8B1A3A';
-    const sName = posterState.studentName || 'Student Name';
-    const nameFontSize = sName.length > 35 ? 24 : 32;
-    ctx.font = `bold ${nameFontSize}px ${posterState.fontFamily || 'Outfit'}, 'Outfit', sans-serif`;
-    ctx.fillText(sName, width / 2, detailsStartY);
-
-    // USN & Department
-    ctx.fillStyle = '#64748B';
-    ctx.font = `600 15px 'Inter', sans-serif`;
-    const usnLabel = posterState.type === 'Team' ? 'USNs' : 'USN';
-    ctx.fillText(
-      `${usnLabel}: ${posterState.studentUsn || ''}  •  ${posterState.department || 'SMVITM, Bantakal'}`,
-      width / 2,
-      detailsStartY + 28
-    );
-
-    // Thin elegant separator
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(220, detailsStartY + 45);
-    ctx.lineTo(580, detailsStartY + 45);
-    ctx.stroke();
-
-    // 5. Achievement Details Card Box
-    const cardY = detailsStartY + 65;
-    const cardH = showEvent && posterState.photoSource === 'both' ? 170 : 200;
-    ctx.save();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.shadowColor = 'rgba(139, 26, 58, 0.08)';
-    ctx.shadowBlur = 20;
-    ctx.shadowOffsetY = 6;
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(70, cardY, width - 140, cardH, 20);
-    } else {
-      ctx.rect(70, cardY, width - 140, cardH);
-    }
-    ctx.fill();
-    ctx.strokeStyle = '#F1F5F9';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
-
-    // Position & Level Badges
-    const badgeY = cardY + 40;
-    const posText = (posterState.position || 'WINNER').toUpperCase();
-    ctx.font = `bold 13px 'Inter', sans-serif`;
-    const posWidth = ctx.measureText(posText).width + 30;
-
-    ctx.fillStyle = posterState.primaryColor || '#8B1A3A';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect((width / 2) - posWidth - 10, badgeY - 22, posWidth, 32, 16);
-    } else {
-      ctx.rect((width / 2) - posWidth - 10, badgeY - 22, posWidth, 32);
-    }
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(posText, (width / 2) - (posWidth / 2) - 10, badgeY);
-
-    const lvlText = (posterState.level || 'LEVEL').toUpperCase();
-    const lvlWidth = ctx.measureText(lvlText).width + 30;
-    ctx.fillStyle = '#0B2545';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect((width / 2) + 10, badgeY - 22, lvlWidth, 32, 16);
-    } else {
-      ctx.rect((width / 2) + 10, badgeY - 22, lvlWidth, 32);
-    }
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(lvlText, (width / 2) + (lvlWidth / 2) + 10, badgeY);
-
-    // Title of Achievement (Wrapped nicely)
-    ctx.fillStyle = posterState.textColor || '#1A181B';
-    ctx.font = `bold 22px ${posterState.fontFamily || 'Outfit'}, 'Outfit', sans-serif`;
-    const words = (posterState.title || '').split(' ');
-    let line = '';
-    let currentLineY = cardY + 95;
-    const maxTitleWidth = width - 200;
-
-    for (let n = 0; n < words.length; n++) {
-      const testLine = line + words[n] + ' ';
-      const metrics = ctx.measureText(testLine);
-      if (metrics.width > maxTitleWidth && n > 0) {
-        ctx.fillText(line.trim(), width / 2, currentLineY);
-        line = words[n] + ' ';
-        currentLineY += 28;
-      } else {
-        line = testLine;
-      }
-    }
-    ctx.fillText(line.trim(), width / 2, currentLineY);
-
-    // Date
-    ctx.fillStyle = '#64748B';
-    ctx.font = `500 13px 'Inter', sans-serif`;
-    ctx.fillText(`Date of Event: ${posterState.date || ''}`, width / 2, cardY + cardH - 18);
-
-    // 6. Draw Event Photo if selected
-    if (showEvent) {
-      const ew = (posterState.eventPhotoWidth || 280) * (posterState.eventPhotoScale || 1.0);
-      const eh = (posterState.eventPhotoHeight || 160) * (posterState.eventPhotoScale || 1.0);
-      const ex = (posterState.eventPhotoX ?? 400) - ew / 2;
-      const ey = (posterState.eventPhotoY ?? (cardY + cardH + 20));
-
-      ctx.save();
-      ctx.strokeStyle = posterState.accentColor || '#D4AF37';
-      ctx.lineWidth = 4;
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 4;
-      ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(ex - 2, ey - 2, ew + 4, eh + 4, 14);
-      } else {
-        ctx.rect(ex - 2, ey - 2, ew + 4, eh + 4);
-      }
-      ctx.stroke();
-      ctx.restore();
-
-      if (loadedEventImg) {
-        drawCoverImage(ctx, loadedEventImg, ex, ey, ew, eh, 12);
-      } else {
-        ctx.fillStyle = '#E2E8F0';
-        ctx.fillRect(ex, ey, ew, eh);
-        ctx.fillStyle = '#64748B';
-        ctx.font = `bold 14px 'Inter', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText('PRIZE / EVENT PHOTO', ex + ew / 2, ey + eh / 2);
-      }
-    }
-
-    // 7. Footer / Sign-off block
-    const footerY = 960;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, footerY, width, 100);
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, footerY);
-    ctx.lineTo(width, footerY);
-    ctx.stroke();
-
-    // Institutional sign-offs
-    ctx.fillStyle = '#334155';
-    ctx.font = `bold 13px 'Inter', sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillText('HOD & Coordinator', 80, footerY + 38);
-    ctx.font = `500 11px 'Inter', sans-serif`;
-    ctx.fillStyle = '#64748B';
-    ctx.fillText(posterState.department || 'SMVITM, Bantakal', 80, footerY + 56);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#334155';
-    ctx.font = `bold 13px 'Inter', sans-serif`;
-    ctx.fillText('Principal & Dean (Academics)', width - 80, footerY + 38);
-    ctx.font = `500 11px 'Inter', sans-serif`;
-    ctx.fillStyle = '#64748B';
-    ctx.fillText('SMVITM, Bantakal', width - 80, footerY + 56);
-
-    // Decorative Bottom Maroon Bar
-    ctx.fillStyle = posterState.primaryColor || '#8B1A3A';
-    ctx.fillRect(0, height - 10, width, 10);
+    drawPosterOnCanvas(ctx, posterState, {
+      loadedImg,
+      loadedEventImg,
+      width: 800,
+      height: 1060,
+    });
   }, [posterState, loadedImg, loadedEventImg]);
 
   useEffect(() => {
@@ -591,22 +296,39 @@ export const PosterCanvas = ({
     e.target.value = '';
   };
 
+  const exportCanvasDataUrl = (quality = 0.92) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    renderCanvas();
+    try {
+      return canvas.toDataURL('image/png', quality);
+    } catch {
+      // Fallback redraw without cross-origin images if tainted
+      const ctx = canvas.getContext('2d');
+      drawPosterOnCanvas(ctx, posterState, { loadedImg: null, loadedEventImg: null, width: 800, height: 1060 });
+      try {
+        return canvas.toDataURL('image/png', quality);
+      } catch {
+        return null;
+      }
+    }
+  };
+
   // Download High-Res PNG
   const handleDownloadPNG = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const dataUrl = exportCanvasDataUrl(1.0);
+    if (!dataUrl) return;
     const link = document.createElement('a');
     const safeTitle = (posterState.studentName || 'achievement').replace(/[^a-zA-Z0-9]/g, '_');
     link.download = `SMVITM_Poster_${safeTitle}.png`;
-    link.href = canvas.toDataURL('image/png', 1.0);
+    link.href = dataUrl;
     link.click();
   };
 
   // Download High-Res PDF using jsPDF
   const handleDownloadPDF = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const imgData = canvas.toDataURL('image/png', 1.0);
+    const imgData = exportCanvasDataUrl(1.0);
+    if (!imgData) return;
     const pdf = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
@@ -619,8 +341,7 @@ export const PosterCanvas = ({
 
   // Save poster handler
   const handleSavePoster = () => {
-    const canvas = canvasRef.current;
-    const previewDataUrl = canvas ? canvas.toDataURL('image/png', 0.8) : null;
+    const previewDataUrl = exportCanvasDataUrl(0.92);
     if (onSave) {
       onSave({
         edit_data: posterState,

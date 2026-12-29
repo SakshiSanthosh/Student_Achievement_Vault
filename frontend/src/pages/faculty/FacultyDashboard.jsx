@@ -21,6 +21,8 @@ import {
   filterHodDepartmentAchievements,
   getAchievementYearOptions,
   matchesAchievementYear,
+  matchesDepartmentFilter,
+  buildDepartmentOptions,
   buildAchievementYearChartData,
 } from '../../utils/authSessionHelpers';
 import { StatCard } from '../../components/common/StatCard';
@@ -50,7 +52,12 @@ export const FacultyDashboard = () => {
   const [achievements, setAchievements] = useState([]);
   const [posters, setPosters] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [selectedYear, setSelectedYear] = useState('All');
+  const [selectedDept, setSelectedDept] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedLevel, setSelectedLevel] = useState('All');
+  const [selectedStatus, setSelectedStatus] = useState('All');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -58,14 +65,16 @@ export const FacultyDashboard = () => {
     setLoading(true);
     setLoadError('');
     try {
-      const [achs, psts, depts] = await Promise.all([
+      const [achs, psts, depts, cats] = await Promise.all([
         achievementService.getAchievements(),
-        posterService.getPosters(),
-        userService.getDepartments(),
+        posterService.getPosters().catch(() => []),
+        userService.getDepartments().catch(() => []),
+        userService.getCategories().catch(() => []),
       ]);
       setAchievements(Array.isArray(achs) ? achs : []);
       setPosters(Array.isArray(psts) ? psts : []);
       setDepartments(Array.isArray(depts) ? depts : []);
+      setCategories(Array.isArray(cats) ? cats : []);
     } catch (err) {
       setLoadError(err?.message || 'Unable to load dashboard analytics.');
     } finally {
@@ -84,15 +93,45 @@ export const FacultyDashboard = () => {
     [achievements, user, departments]
   );
 
+  const departmentOptions = React.useMemo(
+    () => buildDepartmentOptions(departments, scopedAchievements),
+    [departments, scopedAchievements]
+  );
+
   const availableYears = React.useMemo(
     () => getAchievementYearOptions(scopedAchievements),
     [scopedAchievements]
   );
 
   const filteredAchievements = React.useMemo(
-    () => scopedAchievements.filter((a) => matchesAchievementYear(a, selectedYear)),
-    [scopedAchievements, selectedYear]
+    () =>
+      scopedAchievements.filter((a) => {
+        const matchYear = matchesAchievementYear(a, selectedYear);
+        const matchDept = isHod || matchesDepartmentFilter(a, selectedDept, departmentOptions);
+        const matchCat = selectedCategory === 'All' || a.category === selectedCategory;
+        const matchLevel = selectedLevel === 'All' || a.level === selectedLevel;
+        const matchStatus = selectedStatus === 'All' || a.status === selectedStatus;
+        return matchYear && matchDept && matchCat && matchLevel && matchStatus;
+      }),
+    [scopedAchievements, isHod, selectedYear, selectedDept, departmentOptions, selectedCategory, selectedLevel, selectedStatus]
   );
+
+  const hasActiveFilters = Boolean(
+    selectedYear !== 'All' ||
+    (!isHod && selectedDept !== 'All') ||
+    selectedCategory !== 'All' ||
+    selectedLevel !== 'All' ||
+    selectedStatus !== 'All'
+  );
+
+  const filteredPostersCount = React.useMemo(() => {
+    if (!hasActiveFilters) return posters.length;
+    const filteredAchIds = new Set(filteredAchievements.map((a) => Number(a.achievement_id)));
+    return posters.filter((p) => {
+      if (p.achievement_id != null && filteredAchIds.has(Number(p.achievement_id))) return true;
+      return Array.isArray(p.achievement_ids) && p.achievement_ids.some((id) => filteredAchIds.has(Number(id)));
+    }).length;
+  }, [hasActiveFilters, posters, filteredAchievements]);
 
   const pending = filteredAchievements.filter(a => a.status === 'Pending').length;
   const verified = filteredAchievements.filter(a => a.status === 'Verified').length;
@@ -227,18 +266,67 @@ export const FacultyDashboard = () => {
         </div>
       )}
 
-      {/* Achievement Year Filter Bar */}
+      {/* Dashboard Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
           <Calendar className="w-4 h-4 text-maroon-700" />
-          <span className="font-bold text-slate-800">Achievement Year Filter</span>
+          <span className="font-bold text-slate-800">Dashboard Filters</span>
           <span className="text-slate-400">•</span>
           <span>
             Showing <strong className="text-slate-900">{total}</strong> record{total === 1 ? '' : 's'}
-            {selectedYear !== 'All' ? ` for ${selectedYear}` : ' across all years'}
+            {selectedYear !== 'All' ? ` (${selectedYear})` : ''}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!isHod && (
+            <select
+              value={selectedDept}
+              onChange={(e) => setSelectedDept(e.target.value)}
+              aria-label="Filter dashboard by department"
+              className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Departments</option>
+              {departmentOptions.map((d) => (
+                <option key={d.dept_id || d.dept_name} value={d.dept_name}>{d.dept_name}</option>
+              ))}
+            </select>
+          )}
+          {!isCoordinator && (
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              aria-label="Filter dashboard by category"
+              className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+            >
+              <option value="All">All Categories</option>
+              {categories.map((c) => (
+                <option key={c.category_id} value={c.category_name}>{c.category_name}</option>
+              ))}
+            </select>
+          )}
+          <select
+            value={selectedLevel}
+            onChange={(e) => setSelectedLevel(e.target.value)}
+            aria-label="Filter dashboard by event level"
+            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+          >
+            <option value="All">All Levels</option>
+            <option value="College">College</option>
+            <option value="State">State</option>
+            <option value="National">National</option>
+            <option value="International">International</option>
+          </select>
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            aria-label="Filter dashboard by status"
+            className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-700 focus:ring-2 focus:ring-maroon-500 focus:outline-hidden"
+          >
+            <option value="All">All Statuses</option>
+            <option value="Verified">Verified</option>
+            <option value="Pending">Pending</option>
+            <option value="Rejected">Rejected</option>
+          </select>
           <select
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
@@ -250,10 +338,16 @@ export const FacultyDashboard = () => {
               <option key={yr} value={yr}>{yr}</option>
             ))}
           </select>
-          {selectedYear !== 'All' && (
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => setSelectedYear('All')}
+              onClick={() => {
+                setSelectedYear('All');
+                setSelectedDept('All');
+                setSelectedCategory('All');
+                setSelectedLevel('All');
+                setSelectedStatus('All');
+              }}
               className="px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
             >
               Reset
@@ -290,7 +384,7 @@ export const FacultyDashboard = () => {
         />
         <StatCard
           title="Posters Generated"
-          value={posters.length}
+          value={filteredPostersCount}
           subtitle="Institutional victory posters"
           icon={Sparkles}
           variant="maroon"

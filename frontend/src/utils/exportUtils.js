@@ -1,24 +1,25 @@
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { sanitizeDemoDisplayText, sanitizeDemoCodeText } from './authSessionHelpers';
 
 const getStudentsListStr = (item) => {
   if (Array.isArray(item.members) && item.members.length > 0) {
-    return item.members.map(m => m.name).join(', ');
+    return item.members.map(m => sanitizeDemoDisplayText(m.name)).join(', ');
   }
-  return item.student_name || '';
+  return sanitizeDemoDisplayText(item.student_name) || '';
 };
 
 const getUsnsListStr = (item) => {
   if (Array.isArray(item.members) && item.members.length > 0) {
-    return item.members.map(m => m.usn || m.usn_or_emp_id).filter(Boolean).join(', ');
+    return item.members.map(m => sanitizeDemoCodeText(m.usn || m.usn_or_emp_id)).filter(Boolean).join(', ');
   }
-  return item.student_usn || '';
+  return sanitizeDemoCodeText(item.student_usn) || '';
 };
 
 const getTypeStr = (item) => {
   if (item.type === 'Team') {
-    return item.team_name ? `Team (${item.team_name})` : 'Team';
+    return item.team_name ? `Team (${sanitizeDemoDisplayText(item.team_name)})` : 'Team';
   }
   return 'Individual';
 };
@@ -33,7 +34,7 @@ export const exportToExcel = (data, filename = 'SMVITM_Student_Achievement_Repor
     'USN(s)': getUsnsListStr(item),
     'Department': item.student_dept,
     'Category': item.category,
-    'Achievement Title': item.title,
+    'Achievement Title': sanitizeDemoDisplayText(item.title),
     'Level': item.level,
     'Position / Award': item.position,
     'Event Date': item.achievement_date,
@@ -86,7 +87,7 @@ export const exportToPdf = (records, filename = 'SMVITM_Student_Achievement_Repo
     getUsnsListStr(r),
     r.student_dept,
     r.category,
-    r.title,
+    sanitizeDemoDisplayText(r.title),
     r.level,
     r.position,
     r.achievement_date,

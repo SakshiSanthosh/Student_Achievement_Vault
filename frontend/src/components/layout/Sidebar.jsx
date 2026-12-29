@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserAvatar } from '../common/UserAvatar';
+import { sanitizeDemoDisplayText, sanitizeDemoCodeText } from '../../utils/authSessionHelpers';
 import {
   LayoutDashboard,
   PlusCircle,
@@ -106,15 +107,27 @@ export const Sidebar = ({ isOpen, onClose }) => {
         </div>
 
         {/* User Mini Profile in Sidebar */}
-        <div className="p-4 mx-3 my-3 bg-slate-800/60 rounded-2xl border border-slate-800 flex items-center gap-3">
+        <div
+          onClick={
+            role === 'STUDENT'
+              ? () => {
+                  navigate('/student/profile');
+                  if (onClose) onClose();
+                }
+              : undefined
+          }
+          className={`p-4 mx-3 my-3 bg-slate-800/60 rounded-2xl border border-slate-800 flex items-center gap-3 ${
+            role === 'STUDENT' ? 'cursor-pointer hover:bg-slate-800 transition' : ''
+          }`}
+        >
           <UserAvatar
-            src={user?.photo_url}
-            name={user?.name}
+            src={role === 'STUDENT' ? user?.photo_url : null}
+            name={sanitizeDemoDisplayText(user?.name)}
             className="w-10 h-10 rounded-full ring-2 ring-maroon-500/40"
           />
           <div className="truncate flex-1">
-            <p className="text-xs font-bold text-slate-100 truncate">{user?.name}</p>
-            <p className="text-[11px] text-slate-400 truncate">{user?.usn_or_emp_id}</p>
+            <p className="text-xs font-bold text-slate-100 truncate">{sanitizeDemoDisplayText(user?.name)}</p>
+            <p className="text-[11px] text-slate-400 truncate">{sanitizeDemoCodeText(user?.usn_or_emp_id)}</p>
           </div>
         </div>
 

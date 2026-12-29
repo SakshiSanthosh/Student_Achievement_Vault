@@ -14,7 +14,7 @@ const coordinatorController = {
     try {
       let data;
       if (req.user.role === ROLES.ADMIN) {
-        data = await coordinatorService.getAllAssignments();
+        data = await coordinatorService.getAllAssignments(req.user);
       } else {
         data = coordinatorService.getMyAssignedCategories
           ? await coordinatorService.getMyAssignedCategories(req.user.user_id)
@@ -32,7 +32,7 @@ const coordinatorController = {
    */
   async getEligibleUsers(req, res, next) {
     try {
-      const data = await coordinatorService.getEligibleUsers();
+      const data = await coordinatorService.getEligibleUsers(req.user);
       successResponse(res, data);
     } catch (err) {
       next(err);
@@ -52,7 +52,8 @@ const coordinatorController = {
       const data = await coordinatorService.assignCategory(
         Number(coordinator_id),
         category_id,
-        req.user.user_id
+        req.user.user_id,
+        req.user
       );
       successResponse(res, data, 'Category coordinator assigned successfully.', 201);
     } catch (err) {
@@ -69,7 +70,7 @@ const coordinatorController = {
       if (!categoryId) {
         return errorResponse(res, 'categoryId is required.', 400);
       }
-      await coordinatorService.removeAssignment(categoryId);
+      await coordinatorService.removeAssignment(categoryId, req.user);
       successResponse(res, { removed: true, category_id: categoryId });
     } catch (err) {
       next(err);

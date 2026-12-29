@@ -2,6 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { posterService } from '../../services/posterService';
 import { getDefaultCaption } from '../../services/shareService';
+import { sanitizeDemoDisplayText } from '../../utils/authSessionHelpers';
+import {
+  buildHydratedPosterData,
+  isSeededPlaceholderPoster,
+  renderPosterDataUrl,
+} from '../../utils/posterRenderer';
 import { Award, ExternalLink } from 'lucide-react';
 
 /**
@@ -17,6 +23,7 @@ import { Award, ExternalLink } from 'lucide-react';
 export const SharedPosterPage = () => {
   const { posterId } = useParams();
   const [poster, setPoster] = useState(null);
+  const [renderedUrl, setRenderedUrl] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
@@ -24,12 +31,17 @@ export const SharedPosterPage = () => {
     let active = true;
     setLoading(true);
     setNotFound(false);
+    setRenderedUrl(null);
 
     posterService.getPosterById(posterId)
-      .then((found) => {
+      .then(async (found) => {
         if (!active) return;
         if (found) {
           setPoster(found);
+          if (isSeededPlaceholderPoster(found)) {
+            const url = await renderPosterDataUrl(buildHydratedPosterData(found)).catch(() => null);
+            if (active && url) setRenderedUrl(url);
+          }
         } else {
           setNotFound(true);
         }
@@ -47,8 +59,8 @@ export const SharedPosterPage = () => {
   }, [posterId]);
 
   const caption = poster ? getDefaultCaption(poster) : '';
-  const studentName = poster?.edit_data?.studentName || 'Student';
-  const title = poster?.edit_data?.title || 'Achievement';
+  const studentName = sanitizeDemoDisplayText(poster?.edit_data?.studentName || '') || 'Student';
+  const title = sanitizeDemoDisplayText(poster?.edit_data?.title || '') || 'Achievement';
 
   if (loading) {
     return (
@@ -93,9 +105,9 @@ export const SharedPosterPage = () => {
       {/* Poster Image */}
       <div className="w-full max-w-lg">
         <div className="rounded-2xl overflow-hidden border-2 border-slate-200 shadow-xl bg-white">
-          {poster.poster_url ? (
+          {renderedUrl || (poster && !isSeededPlaceholderPoster(poster) && poster.poster_url) ? (
             <img
-              src={poster.poster_url}
+              src={renderedUrl || poster.poster_url}
               alt={`Achievement poster for ${studentName}`}
               className="w-full h-auto"
             />

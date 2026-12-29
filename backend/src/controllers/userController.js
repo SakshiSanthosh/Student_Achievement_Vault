@@ -36,7 +36,7 @@ const userController = {
         return errorResponse(res, 'Access denied: Unauthorized role.', 403);
       }
 
-      const users = await userService.getUsers(filters);
+      const users = await userService.getUsers(filters, req.user);
       return successResponse(res, users, 'Users retrieved successfully.');
     } catch (err) {
       next(err);

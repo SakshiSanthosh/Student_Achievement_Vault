@@ -16,6 +16,7 @@ const posterService = require('../src/services/posterService');
 const fileService = require('../src/services/fileService');
 const teamService = require('../src/services/teamService');
 const userController = require('../src/controllers/userController');
+const userService = require('../src/services/userService');
 const { validateCreateAchievement } = require('../src/validators/achievementValidator');
 const { authenticate } = require('../src/middleware/auth');
 const { requireRole, requireActiveUser } = require('../src/middleware/roleGuard');
@@ -24,6 +25,7 @@ const db = require('../src/integrations/supabase/db');
 const { supabase, supabaseAdmin } = require('../src/integrations/supabase/client');
 const { ROLES } = require('../src/constants/roles');
 const { STATUS } = require('../src/constants/status');
+const { isDemoAccount, resolveRecordDemoScope } = require('../src/utils/demoScope');
 
 jest.mock('../src/integrations/supabase/db');
 jest.mock('../src/integrations/supabase/storageService', () => {
@@ -1491,6 +1493,516 @@ describe('Final Security & Architecture Regression Suite', () => {
         'utf8'
       );
       expect(dbSource).toContain('teams(team_name)');
+    });
+
+    test('Demo vs Real separation, direct cross-environment denial, independent multi-filtering, and Migration 009 invariants', async () => {
+      const makeRes = () => ({
+        statusCode: 200,
+        payload: null,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.payload = body; return this; },
+      });
+
+      const realAdmin = { user_id: 23, role: ROLES.ADMIN, dept_id: 2, name: 'DSAV Test Admin', usn_or_emp_id: 'DSAV-TEST-ADMIN', is_active: true, is_demo: false };
+      const demoAdmin = { user_id: 62, role: ROLES.ADMIN, dept_id: 3, name: 'Nithin Pai', usn_or_emp_id: 'DEMO-ADM-01', is_active: true, is_demo: true };
+      const realAidsHod = { user_id: 24, role: ROLES.HOD, dept_id: 2, name: 'DSAV Test HOD', usn_or_emp_id: 'DSAV-TEST-HOD', is_active: true, is_demo: false };
+      const demoCseHod = { user_id: 61, role: ROLES.HOD, dept_id: 3, name: 'Dr. Prashanth Shenoy', usn_or_emp_id: 'DEMO-HOD-01', is_active: true, is_demo: true };
+
+      const allUsers = [
+        { user_id: 9, name: 'Nikhitha Pereira', usn_or_emp_id: '4MW24CS091', role: ROLES.STUDENT, dept_id: 3, is_active: true, is_demo: false },
+        { user_id: 18, name: 'Rakshitha', usn_or_emp_id: '4MW24AD034', role: ROLES.STUDENT, dept_id: 2, is_active: true, is_demo: false },
+        realAdmin,
+        realAidsHod,
+        // Note: demo student has realistic non-DEMO display name (Aarav Kini) & email text must not drive separation
+        { user_id: 54, name: 'Aarav Kini', usn_or_emp_id: '4MW99DM001', role: ROLES.STUDENT, dept_id: 3, is_active: true, is_demo: true },
+        { user_id: 56, name: 'Kiran Nayak', usn_or_emp_id: '4MW99DM003', role: ROLES.STUDENT, dept_id: 2, is_active: true, is_demo: true },
+        demoCseHod,
+        demoAdmin,
+      ];
+      const allDepts = [
+        { dept_id: 2, dept_name: 'AI-DS' },
+        { dept_id: 3, dept_name: 'CSE' },
+      ];
+      const allAchievements = [
+        { achievement_id: 12, legacy_achievement_id: 'A012', student_id: 18, category_id: 1, title: 'Real AI-DS Award', level: 'National', status: STATUS.VERIFIED, achievement_year: null, is_demo: false, certificate_file_id: 'sb:certificates/students/18/r.pdf' },
+        { achievement_id: 19, student_id: 9, category_id: 4, title: 'Real CSE Award', level: 'State', status: STATUS.PENDING, achievement_year: 2025, is_demo: false, certificate_file_id: 'sb:certificates/students/9/r2.pdf' },
+        { achievement_id: 94, student_id: 54, category_id: 2, title: 'VTU Badminton Gold', level: 'State', status: STATUS.VERIFIED, achievement_year: 2026, is_demo: true, certificate_file_id: 'sb:certificates/students/54/d1.pdf' },
+        { achievement_id: 95, student_id: 54, category_id: 4, title: 'IEEE Paper Award', level: 'National', status: STATUS.PENDING, achievement_year: 2025, is_demo: true, certificate_file_id: 'sb:certificates/students/54/d2.pdf' },
+        { achievement_id: 103, student_id: 56, category_id: 1, title: 'Smart AI Hackathon', level: 'National', status: STATUS.VERIFIED, achievement_year: null, is_demo: true, certificate_file_id: 'sb:certificates/students/56/d3.pdf' },
+      ];
+
+      expect(isDemoAccount({ name: 'Aarav Kini', email: 'anything@sode-edu.in', usn_or_emp_id: '4MW24AD001', is_demo: true })).toBe(true);
+      expect(isDemoAccount({ name: 'DEMO_Spoof', email: 'demo.fake@sode-edu.in', usn_or_emp_id: '4MW24AD001', is_demo: false })).toBe(false);
+      expect(resolveRecordDemoScope({ title: 'DEMO_FakeTitle', is_demo: false })).toBe(false);
+
+      // 1 & 3. Demo Admin gets only demo users; Real Admin gets only real users
+      db.getDepartments.mockResolvedValue(allDepts);
+      db.getUsers.mockImplementation(async (f = {}) => {
+        if (f.dept_id) return allUsers.filter((u) => Number(u.dept_id) === Number(f.dept_id));
+        return allUsers;
+      });
+      const demoDir = await userService.getUsers({}, demoAdmin);
+      const realDir = await userService.getUsers({}, realAdmin);
+      expect(demoDir.map((u) => u.user_id).sort((a, b) => a - b)).toEqual([54, 56, 61, 62]);
+      expect(demoDir.some((u) => /^DEMO_/i.test(u.name))).toBe(false);
+      expect(realDir.map((u) => u.user_id).sort((a, b) => a - b)).toEqual([9, 18, 23, 24]);
+
+      // 2 & 4 & 5 & 6. Achievement isolation across Demo Admin, Real Admin, Demo CSE HOD, Real AI-DS HOD
+      db.getAchievements.mockImplementation(async (f = {}) => {
+        let rows = [...allAchievements];
+        if (f.dept_id) {
+          const deptUserIds = new Set(allUsers.filter((u) => Number(u.dept_id) === Number(f.dept_id)).map((u) => u.user_id));
+          rows = rows.filter((a) => deptUserIds.has(a.student_id));
+        }
+        if (f.category_id) rows = rows.filter((a) => Number(a.category_id) === Number(f.category_id));
+        if (f.status) rows = rows.filter((a) => a.status === f.status);
+        return rows;
+      });
+
+      const demoAdminAchs = await achievementService.getAchievements({}, demoAdmin);
+      expect(demoAdminAchs.map((a) => a.achievement_id).sort((a, b) => a - b)).toEqual([94, 95, 103]);
+
+      const realAdminAchs = await achievementService.getAchievements({}, realAdmin);
+      expect(realAdminAchs.map((a) => a.achievement_id).sort((a, b) => a - b)).toEqual([12, 19]);
+
+      const demoHodAchs = await achievementService.getAchievements({}, demoCseHod);
+      expect(demoHodAchs.map((a) => a.achievement_id).sort((a, b) => a - b)).toEqual([94, 95]);
+
+      const realHodAchs = await achievementService.getAchievements({}, realAidsHod);
+      expect(realHodAchs.map((a) => a.achievement_id)).toEqual([12]);
+
+      // 5 & 6. Direct API cross-environment requests blocked with 403 for Admins too
+      db.getUserById.mockImplementation(async (id) => allUsers.find((u) => Number(u.user_id) === Number(id)) || null);
+      db.getAchievementById.mockImplementation(async (id) => allAchievements.find((a) => Number(a.achievement_id) === Number(id)) || null);
+
+      await expect(userService.getUserById(18, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(userService.getUserById(54, realAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(userService.toggleUserStatus(18, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(userService.toggleUserStatus(54, realAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(achievementService.getAchievementById(12, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(achievementService.getAchievementById(94, realAdmin)).rejects.toMatchObject({ statusCode: 403 });
+
+      const crossFileRes = makeRes();
+      const crossFileNext = jest.fn();
+      await fileController.streamFile(
+        { params: { fileId: 'sb:certificates/students/18/r.pdf' }, user: demoAdmin },
+        crossFileRes,
+        crossFileNext
+      );
+      expect(crossFileNext).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+
+      const crossAchRes = makeRes();
+      const crossAchNext = jest.fn();
+      await achievementController.getAchievementById(
+        { params: { id: '94' }, user: realAdmin },
+        crossAchRes,
+        crossAchNext
+      );
+      expect(crossAchNext).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+
+      // Posters & report logs separation
+      db.getPosterById.mockResolvedValueOnce({ poster_id: 5, achievement_id: 94, generated_by: 59, is_published: true, is_demo: true });
+      await expect(posterService.getPosterById(5, realAdmin)).rejects.toMatchObject({ statusCode: 403 });
+      db.getPosterById.mockResolvedValueOnce({ poster_id: 1, achievement_id: 12, generated_by: 25, is_published: true, is_demo: false });
+      await expect(posterService.getPosterById(1, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+
+      db.getReportLogs.mockResolvedValueOnce([
+        { report_id: 5, generated_by: 62, format: 'PDF', is_demo: true, filters_used: {} },
+        { report_id: 1, generated_by: 23, format: 'PDF', is_demo: false, filters_used: {} },
+      ]);
+      expect((await reportService.getReportLogs(demoAdmin)).map((l) => l.report_id)).toEqual([5]);
+      db.getReportLogs.mockResolvedValueOnce([
+        { report_id: 5, generated_by: 62, format: 'PDF', is_demo: true, filters_used: {} },
+        { report_id: 1, generated_by: 23, format: 'PDF', is_demo: false, filters_used: {} },
+      ]);
+      expect((await reportService.getReportLogs(realAdmin)).map((l) => l.report_id)).toEqual([1]);
+
+      // 7, 8, 9, 10, 12. Combined filtering & dashboard counts operate independently per dataset
+      const demoFilteredRes = makeRes();
+      await achievementController.getAchievements(
+        { query: { dept_id: '3', category: 'Academic', status: 'Pending', level: 'National', achievement_year: '2025' }, user: demoAdmin },
+        demoFilteredRes,
+        jest.fn()
+      );
+      expect(demoFilteredRes.payload.data.map((a) => a.achievement_id)).toEqual([95]);
+
+      const demoUnknownRes = makeRes();
+      await achievementController.getAchievements(
+        { query: { achievement_year: 'Unknown' }, user: demoAdmin },
+        demoUnknownRes,
+        jest.fn()
+      );
+      expect(demoUnknownRes.payload.data.map((a) => a.achievement_id)).toEqual([103]);
+
+      const realClearedRes = makeRes();
+      await achievementController.getAchievements(
+        { query: {}, user: realAdmin },
+        realClearedRes,
+        jest.fn()
+      );
+      expect(realClearedRes.payload.data.map((a) => a.achievement_id).sort((a, b) => a - b)).toEqual([12, 19]);
+
+      const demoMetrics = await reportService.getDashboardMetrics(demoCseHod, { achievement_year: '2026' });
+      expect(demoMetrics.total).toBe(1);
+      expect(demoMetrics.byCategory.Sports).toBe(1);
+      expect(demoMetrics.byYear['2026']).toBe(1);
+
+      const realMetrics = await reportService.getDashboardMetrics(realAidsHod, { achievement_year: 'Unknown' });
+      expect(realMetrics.total).toBe(1);
+      expect(realMetrics.byYear.Unknown).toBe(1);
+
+      // Migration 009 structural safety invariants & clean display identities across demo entities
+      const mig009 = fs.readFileSync(
+        path.resolve(__dirname, '../migrations/009_separate_demo_and_real_scope.sql'),
+        'utf8'
+      );
+      const mig009Sql = mig009.replace(/^--.*$/gm, '');
+      expect(mig009Sql).toContain('BEGIN;');
+      expect(mig009Sql).toContain('COMMIT;');
+      expect(mig009Sql).toContain('ADD COLUMN IF NOT EXISTS is_demo BOOLEAN NOT NULL DEFAULT false');
+      expect(mig009Sql).toContain('NEW.is_demo IS DISTINCT FROM OLD.is_demo');
+      expect(mig009Sql).toContain("WHEN 'DEMO-HOD-01' THEN 'Dr. Prashanth Shenoy'");
+      expect(mig009Sql).toContain("WHEN 'DEMO-HOD-01' THEN 'SMVHOD91'");
+      expect(mig009Sql).toContain('regexp_replace(title');
+      expect(mig009Sql).toContain('regexp_replace(team_name');
+      expect(mig009Sql).toContain('regexp_replace(template_name');
+      expect(mig009Sql).toContain('regexp_replace(event_name');
+      expect(mig009Sql).not.toMatch(/\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b/i);
+
+      // Migration 010 RLS & Storage helper isolation SQL invariants
+      const mig010 = fs.readFileSync(
+        path.resolve(__dirname, '../migrations/010_rls_demo_real_isolation.sql'),
+        'utf8'
+      );
+      const mig010Sql = mig010.replace(/^--.*$/gm, '');
+      expect(mig010Sql).toContain('BEGIN;');
+      expect(mig010Sql).toContain('COMMIT;');
+      expect(mig010Sql).toContain('AS RESTRICTIVE FOR ALL');
+      expect(mig010Sql).toContain("'Hod', 'HOD'");
+      expect(mig010Sql).toContain('COALESCE(ctx.is_demo, false)');
+      expect(mig010Sql).toContain('REVOKE ALL ON FUNCTION public.get_current_users_rls_context() FROM PUBLIC, anon, service_role;');
+      expect(mig010Sql).toContain('GRANT EXECUTE ON FUNCTION public.can_access_poster(TEXT, TEXT) TO authenticated;');
+      expect(mig010Sql).toContain('FROM pg_depend d');
+      expect(mig010Sql.indexOf('DROP POLICY IF EXISTS "Isolate demo and real scope achievements" ON public.achievements;')).toBeLessThan(
+        mig010Sql.indexOf('DROP FUNCTION IF EXISTS public.get_current_users_rls_context();')
+      );
+      expect(mig010Sql).not.toMatch(/\b(ALTER\s+TABLE|CREATE\s+POLICY|DROP\s+POLICY)\s+.*\bstorage\.objects\b/i);
+      expect(mig010Sql).not.toMatch(/\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM|CASCADE)\b/i);
+
+      // Cross-scope Coordinator assignment removal/takeover & Team creation isolation
+      db.getCoordinatorCategories.mockResolvedValueOnce([
+        {
+          assignment_id: 1,
+          category_id: 1,
+          coordinator_id: 25,
+          users: { user_id: 25, role: 'Coordinator', usn_or_emp_id: 'SMVCRD01', is_demo: false },
+        },
+      ]);
+      await expect(coordinatorService.removeAssignment(1, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+
+      db.getUserById.mockResolvedValueOnce({
+        user_id: 59,
+        name: 'DEMO_Coordinator Alpha',
+        role: 'Coordinator',
+        is_active: true,
+        is_demo: true,
+      });
+      db.getCoordinatorCategories.mockResolvedValueOnce([
+        {
+          assignment_id: 1,
+          category_id: 1,
+          coordinator_id: 25,
+          users: { user_id: 25, role: 'Coordinator', usn_or_emp_id: 'SMVCRD01', is_demo: false },
+        },
+      ]);
+      await expect(coordinatorService.assignCategory(59, 1, 62, demoAdmin)).rejects.toMatchObject({ statusCode: 403 });
+
+      // Team creation blocks cross-environment collaborator & stamps creator is_demo
+      const demoStudentLead = { user_id: 54, role: 'Student', is_active: true, is_demo: true };
+      db.getUserById.mockResolvedValueOnce({ user_id: 18, name: 'Real Student', role: 'Student', is_active: true, is_demo: false });
+      await expect(
+        teamService.createTeam({ team_name: 'DEMO_Team Cross', member_ids: [18] }, demoStudentLead)
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      db.getUserById.mockResolvedValueOnce({ user_id: 55, name: 'Diya Shetty', role: 'Student', is_active: true, is_demo: true });
+      db.createTeam.mockResolvedValueOnce({ team_id: 99, team_name: 'DEMO_Team Clean', created_by: 54, is_demo: true });
+      db.addTeamMember.mockResolvedValue({});
+      db.getTeamMembers.mockResolvedValueOnce([{ student_id: 54 }, { student_id: 55 }]);
+      await teamService.createTeam({ team_name: 'DEMO_Team Clean', member_ids: [55] }, demoStudentLead);
+      expect(db.createTeam).toHaveBeenCalledWith('DEMO_Team Clean', 54, true);
+
+      // Coordinator multi-category filtering by category name & search by teammate
+      const demoMultiCoord = { user_id: 59, role: 'Coordinator', is_active: true, is_demo: true };
+      db.getCoordinatorCategoriesForUser.mockResolvedValueOnce([
+        { assignment_id: 2, category_id: 2 },
+        { assignment_id: 3, category_id: 3 },
+      ]);
+      db.getAchievements.mockResolvedValueOnce([
+        { achievement_id: 201, student_id: 54, category_id: 2, category: 'Sports', status: 'Pending', team_id: 10, is_demo: true, title: 'DEMO_Badminton' },
+        { achievement_id: 202, student_id: 54, category_id: 2, category: 'Sports', status: 'Verified', is_demo: true, title: 'DEMO_Relay' },
+      ]);
+      db.getUsers.mockResolvedValue([
+        { user_id: 54, name: 'Aarav Kini', dept_id: 3, role: 'Student', is_demo: true },
+        { user_id: 55, name: 'Diya Shetty', dept_id: 3, role: 'Student', is_demo: true },
+      ]);
+      db.getTeamMembersByAchievementIds = undefined;
+      db.getTeamsMembersBulk = undefined;
+      db.getTeamMembers.mockResolvedValue([
+        { student_id: 54, users: { user_id: 54, name: 'Aarav Kini', usn_or_emp_id: '4MW99DM001', dept_id: 3, is_demo: true } },
+        { student_id: 55, users: { user_id: 55, name: 'Diya Shetty', usn_or_emp_id: '4MW99DM002', dept_id: 3, is_demo: true } },
+      ]);
+      const coordCatRows = await achievementService.getAchievements({ category: 'Sports', search: 'Diya Shetty' }, demoMultiCoord);
+      expect(db.getAchievements).toHaveBeenLastCalledWith(expect.objectContaining({ category_id: 2 }));
+      expect(coordCatRows.map((r) => r.achievement_id)).toEqual([201]);
+    });
+
+    test('server.js CORS parses comma-separated FRONTEND_URL origins with trailing slashes stripped', () => {
+      const serverApp = require('../server');
+      expect(
+        serverApp.buildAllowedOrigins('https://sav.vercel.app/, https://preview.sav.vercel.app ', 'production')
+      ).toEqual([
+        'https://sav.vercel.app',
+        'https://preview.sav.vercel.app',
+      ]);
+      expect(
+        serverApp.buildAllowedOrigins('http://localhost:3000/', 'development')
+      ).toEqual([
+        'http://localhost:3000',
+        'http://localhost:5173',
+      ]);
+    });
+
+    test('All 4 demo role dashboards, profiles, coordinators, achievements, posters, templates & report logs strip visible DEMO prefixes while keeping is_demo isolation intact', async () => {
+      const participationService = require('../src/services/participationService');
+      db.getDepartments.mockResolvedValue([
+        { dept_id: 2, dept_name: 'AI-DS' },
+        { dept_id: 3, dept_name: 'CSE' },
+      ]);
+
+      // 1. User profiles (HOD, Coordinator, Admin, Student) via getUsers / getCurrentUserProfile
+      const rawDemoStaffAndStudents = [
+        { user_id: 54, name: 'DEMO_Aarav Kini', usn_or_emp_id: '4MW99DM001', email: 'demo.student1@sode-edu.in', role: 'Student', dept_id: 3, is_active: true },
+        { user_id: 59, name: 'DEMO_Coordinator Alpha', usn_or_emp_id: 'DEMO-CRD-01', email: 'demo.coord1@sode-edu.in', role: 'Coordinator', dept_id: 3, is_active: true },
+        { user_id: 61, name: 'DEMO_HOD CSE', usn_or_emp_id: 'DEMO-HOD-01', email: 'demo.hod.cse@sode-edu.in', role: 'HOD', dept_id: 3, is_active: true },
+        { user_id: 62, name: 'DEMO_System Admin', usn_or_emp_id: 'DEMO-ADM-01', email: 'demo.admin@sode-edu.in', role: 'Admin', dept_id: 3, is_active: true },
+        { user_id: 18, name: 'Rakshitha', usn_or_emp_id: '4MW24AD055', email: 'rakshitha.24ad034@sode-edu.in', role: 'Student', dept_id: 2, is_active: true, is_demo: false },
+      ];
+      db.getUsers.mockResolvedValue(rawDemoStaffAndStudents);
+      const demoAdminActor = { user_id: 62, role: 'Admin', is_active: true, is_demo: true };
+      const cleanDirectory = await userService.getUsers({}, demoAdminActor);
+      expect(cleanDirectory.map((u) => [u.user_id, u.name, u.usn_or_emp_id, u.is_demo])).toEqual([
+        [54, 'Aarav Kini', '4MW99DM001', true],
+        [59, 'Raghavendra Bhat', 'SMVCRD91', true],
+        [61, 'Dr. Prashanth Shenoy', 'SMVHOD91', true],
+        [62, 'Nithin Pai', 'SMVADM91', true],
+      ]);
+
+      // Genuine student profile remains completely untouched
+      db.getUsers.mockResolvedValue(rawDemoStaffAndStudents);
+      const realUsers = await userService.getUsers({}, { user_id: 23, role: 'Admin', is_active: true, is_demo: false });
+      expect(realUsers.map((u) => [u.user_id, u.name, u.usn_or_emp_id, u.is_demo])).toEqual([
+        [18, 'Rakshitha', '4MW24AD055', false],
+      ]);
+
+      // 2. Coordinator assignments & dropdown eligible users
+      db.getCoordinatorCategories.mockResolvedValueOnce([
+        { assignment_id: 2, category_id: 2, coordinator_id: 59, users: rawDemoStaffAndStudents[1] },
+      ]);
+      const assignments = await coordinatorService.getAllAssignments(demoAdminActor);
+      const sportsRow = assignments.find((a) => a.category_id === 2);
+      expect(sportsRow.coordinator.name).toBe('Raghavendra Bhat');
+      expect(sportsRow.coordinator.usn_or_emp_id).toBe('SMVCRD91');
+
+      db.getEligibleCoordinators.mockResolvedValueOnce([rawDemoStaffAndStudents[1], rawDemoStaffAndStudents[2]]);
+      const eligible = await coordinatorService.getEligibleUsers(demoAdminActor);
+      expect(eligible.map((e) => `${e.name}:${e.usn_or_emp_id}`)).toEqual([
+        'Raghavendra Bhat:SMVCRD91',
+        'Dr. Prashanth Shenoy:SMVHOD91',
+      ]);
+
+      // 3. Achievements, team members, participations, posters, templates & report logs
+      db.getAchievements.mockResolvedValueOnce([
+        { achievement_id: 90, student_id: 54, category_id: 2, status: 'Verified', team_id: 5, team_name: 'DEMO_Team CSE Mavericks', title: 'DEMO_VTU Badminton', is_demo: true },
+      ]);
+      db.getTeamMembers.mockResolvedValueOnce([
+        { student_id: 54, users: rawDemoStaffAndStudents[0] },
+      ]);
+      const cleanAchs = await achievementService.getAchievements({}, { user_id: 61, role: 'HOD', dept_id: 3, is_active: true, is_demo: true });
+      expect(cleanAchs[0].title).toBe('VTU Badminton');
+      expect(cleanAchs[0].team_name).toBe('Team CSE Mavericks');
+      expect(cleanAchs[0].student_name).toBe('Aarav Kini');
+      expect(cleanAchs[0].members[0].name).toBe('Aarav Kini');
+      expect(cleanAchs[0].is_demo).toBe(true);
+
+      db.getPosterTemplates.mockResolvedValueOnce([
+        {
+          template_id: 5,
+          template_name: 'DEMO_SMVITM Emerald Showcase',
+          layout_config: { subHeaderText: 'SMVITM, BANTAKAL | EXCELLENCE SHOWCASE (DEMO)', _is_demo: true },
+          is_demo: true,
+        },
+      ]);
+      const cleanTemplates = await posterService.getTemplates({ user_id: 59, role: 'Coordinator', is_active: true, is_demo: true });
+      expect(cleanTemplates[0].template_name).toBe('SMVITM Emerald Showcase');
+      expect(cleanTemplates[0].layout_config.subHeaderText).toBe('SMVITM, BANTAKAL | EXCELLENCE SHOWCASE');
+
+      db.getPosterById.mockResolvedValueOnce({
+        poster_id: 7,
+        achievement_id: 90,
+        generated_by: 59,
+        is_published: true,
+        is_demo: true,
+        edit_data: {
+          title: 'DEMO_VTU Badminton',
+          studentName: 'DEMO_Aarav Kini',
+          studentUsn: '4MW99DM001',
+          subHeaderText: 'SMVITM, BANTAKAL (DEMO)',
+          _is_demo: true,
+        },
+      });
+      const cleanPoster = await posterService.getPosterById(7, demoAdminActor);
+      expect(cleanPoster.edit_data.title).toBe('VTU Badminton');
+      expect(cleanPoster.edit_data.studentName).toBe('Aarav Kini');
+      expect(cleanPoster.edit_data.subHeaderText).toBe('SMVITM, BANTAKAL');
+      expect(cleanPoster.edit_data._is_demo).toBe(true);
+
+      db.getReportLogs.mockResolvedValueOnce([
+        { report_id: 4, generated_by: 61, format: 'Excel', is_demo: true, filters_used: { department: 'CSE', record_count: 1 } },
+      ]);
+      const cleanLogs = await reportService.getReportLogs({ user_id: 61, role: 'HOD', dept_id: 3, name: 'DEMO_HOD CSE', usn_or_emp_id: 'DEMO-HOD-01', is_active: true, is_demo: true });
+      expect(cleanLogs[0].faculty_name).toBe('Dr. Prashanth Shenoy');
+
+      db.getParticipationsByStudent.mockResolvedValueOnce([
+        { participation_id: 1, student_id: 54, category_id: 1, event_name: 'DEMO_Workshop', team_name: 'DEMO_Team CSE Mavericks', is_demo: true },
+      ]);
+      const cleanParts = await participationService.getMyParticipations({}, rawDemoStaffAndStudents[0]);
+      expect(cleanParts[0].event_name).toBe('Workshop');
+      expect(cleanParts[0].team_name).toBe('Team CSE Mavericks');
+    });
+
+    test('Exhibition Bugfix Regressions: dated null-year rows derive achievement_year while undated stay Unknown, and Coordinator dept filter works cleanly', async () => {
+      const mixedRowsWithDateFallback = [
+        { achievement_id: 13, legacy_achievement_id: 'A053', student_id: 18, dept_id: 2, category_id: 1, level: 'College', status: STATUS.PENDING, achievement_date: null, achievement_year: null, is_demo: false },
+        { achievement_id: 55, legacy_achievement_id: 'A012', student_id: 18, dept_id: 2, category_id: 1, level: 'State', status: STATUS.VERIFIED, achievement_date: null, achievement_year: null, is_demo: false },
+        { achievement_id: 70, student_id: 9, dept_id: 3, category_id: 4, level: 'National', status: STATUS.VERIFIED, achievement_date: '2026-03-15', achievement_year: null, is_demo: false },
+        { achievement_id: 94, student_id: 54, dept_id: 3, category_id: 2, level: 'State', status: STATUS.VERIFIED, achievement_date: '2026-08-19', achievement_year: null, is_demo: true },
+        { achievement_id: 95, student_id: 56, dept_id: 2, category_id: 2, level: 'National', status: STATUS.VERIFIED, achievement_date: '2025-11-10', achievement_year: 2025, is_demo: true },
+      ];
+      const users = [
+        { user_id: 18, dept_id: 2, role: ROLES.STUDENT, name: 'Real Student', is_demo: false },
+        { user_id: 9, dept_id: 3, role: ROLES.STUDENT, name: 'Real CSE Student', is_demo: false },
+        { user_id: 54, dept_id: 3, role: ROLES.STUDENT, name: 'Aarav Kini', is_demo: true },
+        { user_id: 56, dept_id: 2, role: ROLES.STUDENT, name: 'Kiran Nayak', is_demo: true },
+      ];
+      db.getUsers.mockResolvedValue(users);
+      db.getDepartments.mockResolvedValue([
+        { dept_id: 2, dept_name: 'AI-DS' },
+        { dept_id: 3, dept_name: 'CSE' },
+      ]);
+
+      // Coordinator with categories [1, 4] filters by department AI-DS or CSE and year 2026 / Unknown
+      db.getCoordinatorCategoriesForUser.mockResolvedValue([{ category_id: 1 }, { category_id: 4 }]);
+      db.getAchievements.mockImplementation(async (f = {}) => {
+        let rows = [...mixedRowsWithDateFallback];
+        if (f.category_id) rows = rows.filter((a) => Number(a.category_id) === Number(f.category_id));
+        if (Array.isArray(f.category_ids)) rows = rows.filter((a) => f.category_ids.includes(Number(a.category_id)));
+        if (f.dept_id) rows = rows.filter((a) => Number(a.dept_id) === Number(f.dept_id));
+        return rows;
+      });
+
+      const realCoordUser = { user_id: 25, role: ROLES.COORDINATOR, dept_id: 2, is_demo: false };
+      const realCseOnly = await achievementService.getAchievements({ department: 'CSE' }, realCoordUser);
+      expect(realCseOnly.map((a) => a.achievement_id)).toEqual([70]);
+      expect(realCseOnly[0].achievement_year).toBe(2026);
+
+      const realUnknownOnly = await achievementService.getAchievements({ achievement_year: 'Unknown' }, realCoordUser);
+      expect(realUnknownOnly.map((a) => a.achievement_id)).toEqual([13, 55]);
+      expect(realUnknownOnly.every((a) => a.achievement_year === null)).toBe(true);
+
+      // Demo Coordinator filtering by dept_id and report metrics byYear (no fabricated Unknown for 2026 dated row 94)
+      db.getCoordinatorCategoriesForUser.mockResolvedValue([{ category_id: 2 }]);
+      const demoCoordUser = { user_id: 59, role: ROLES.COORDINATOR, dept_id: 3, is_demo: true };
+      const demoCse2026 = await achievementService.getAchievements({ dept_id: 3, achievement_year: '2026' }, demoCoordUser);
+      expect(demoCse2026.map((a) => a.achievement_id)).toEqual([94]);
+
+      const demoMetrics = await reportService.getDashboardMetrics(demoCoordUser, {});
+      expect(demoMetrics.byYear).toEqual({ 2025: 1, 2026: 1 });
+      expect(demoMetrics.byYear.Unknown).toBeUndefined();
+    });
+
+    test('posterService hydrates seeded Sports poster display metadata (studentName, USN, department, position, level, template colors) on read', async () => {
+      db.getCoordinatorCategoriesForUser.mockResolvedValue([{ category_id: 2 }]);
+      db.getPosters.mockResolvedValueOnce([
+        {
+          poster_id: 5,
+          achievement_id: 94,
+          template_id: 5,
+          generated_by: 59,
+          is_published: true,
+          is_demo: true,
+          poster_file_id: 'sb:posters/posters/POSTER_5_DEMO_poster_published_cse_sports.png',
+          edit_data: {
+            title: 'DEMO_CSE Sports Champions (Badminton & Table Tennis)',
+            studentName: 'DEMO_CSE Sports Champions (Badminton & Table Tennis)',
+          },
+        },
+      ]);
+      db.getPosterAchievements.mockResolvedValueOnce([
+        { poster_id: 5, achievement_id: 94 },
+        { poster_id: 5, achievement_id: 99 },
+      ]);
+      db.getAchievementById.mockImplementation(async (id) => {
+        if (Number(id) === 94) {
+          return {
+            achievement_id: 94,
+            student_id: 54,
+            category_id: 2,
+            title: 'DEMO_VTU Badminton',
+            position: 'First Prize',
+            level: 'State',
+            achievement_date: '2026-08-14',
+            team_id: 7,
+            team_name: 'DEMO_Team CSE Mavericks',
+            is_demo: true,
+          };
+        }
+        if (Number(id) === 99) {
+          return {
+            achievement_id: 99,
+            student_id: 55,
+            category_id: 2,
+            title: 'DEMO_Table Tennis Medal',
+            position: 'First Place',
+            level: 'State',
+            achievement_date: '2026-08-29',
+            is_demo: true,
+          };
+        }
+        return null;
+      });
+      db.getUserById.mockImplementation(async (id) => {
+        if (Number(id) === 54) return { user_id: 54, name: 'DEMO_Aarav Kini', usn_or_emp_id: '4MW99DM001', dept_id: 3, is_demo: true };
+        if (Number(id) === 55) return { user_id: 55, name: 'DEMO_Diya Shetty', usn_or_emp_id: '4MW99DM002', dept_id: 3, is_demo: true };
+        return null;
+      });
+      db.getDepartments.mockResolvedValue([{ dept_id: 3, dept_name: 'CSE' }]);
+      db.getPosterTemplateById.mockResolvedValueOnce({
+        template_id: 5,
+        template_name: 'DEMO_SMVITM Emerald Showcase',
+        theme: { primaryColor: '#065F46', accentColor: '#D4AF37', bgColor: '#F0FDF4' },
+        layout_config: { congratsText: 'CONGRATULATIONS', subHeaderText: 'SMVITM, BANTAKAL (DEMO)' },
+      });
+
+      const list = await posterService.getPosters({}, { user_id: 59, role: ROLES.COORDINATOR, dept_id: 3, is_demo: true });
+      expect(list).toHaveLength(1);
+      expect(list[0].edit_data.studentName).toBe('Aarav Kini, Diya Shetty');
+      expect(list[0].edit_data.studentUsn).toBe('4MW99DM001, 4MW99DM002');
+      expect(list[0].edit_data.department).toBe('CSE');
+      expect(list[0].edit_data.position).toBe('First Prize • First Place');
+      expect(list[0].edit_data.level).toBe('State');
+      expect(list[0].edit_data.date).toBe('2026-08-14');
+      expect(list[0].edit_data.primaryColor).toBe('#065F46');
+      expect(list[0].linked_achievements).toHaveLength(2);
     });
   });
 });

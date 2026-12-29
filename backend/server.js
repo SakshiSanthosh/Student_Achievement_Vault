@@ -17,15 +17,26 @@ const app = express();
 // Security headers
 app.use(helmet());
 
-// CORS — allow frontend origin
-const allowedOrigins = [
-  env.FRONTEND_URL || 'http://localhost:3000',
-  'http://localhost:3000',
-  'http://localhost:5173', // Vite default
-];
+// CORS — allow frontend origin (supports comma-separated FRONTEND_URL list in deployment)
+const normalizeOrigin = (url) => String(url || '').trim().replace(/\/+$/, '');
+function buildAllowedOrigins(frontendUrl = env.FRONTEND_URL, nodeEnv = env.NODE_ENV) {
+  const configuredOrigins = String(frontendUrl || '')
+    .split(',')
+    .map(normalizeOrigin)
+    .filter(Boolean);
+  return Array.from(new Set([
+    ...configuredOrigins,
+    ...(configuredOrigins.length === 0 ? ['http://localhost:3000'] : []),
+    ...(nodeEnv !== 'production' ? ['http://localhost:3000', 'http://localhost:5173'] : []),
+  ]));
+}
+const allowedOrigins = buildAllowedOrigins();
+app.locals.allowedOrigins = allowedOrigins;
+app.buildAllowedOrigins = buildAllowedOrigins;
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    const normalized = normalizeOrigin(origin);
+    if (!origin || allowedOrigins.includes(normalized)) return cb(null, true);
     cb(new Error(`CORS: origin '${origin}' not allowed`));
   },
   credentials: true,
@@ -71,7 +82,7 @@ app.use(errorHandler);
 // ─────────────────────────────────────────────
 const PORT = env.PORT || 5000;
 let server;
-if (process.env.NODE_ENV !== 'test') {
+if (require.main === module && process.env.NODE_ENV !== 'test') {
   server = app.listen(PORT, () => {
     logger.info(`SAV backend listening on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
   });

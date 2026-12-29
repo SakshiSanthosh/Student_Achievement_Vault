@@ -4,6 +4,7 @@ const { errorResponse } = require('../utils/response');
 const logger = require('../utils/logger');
 const env = require('../config/env');
 const { ROLES, normalizeRole } = require('../constants/roles');
+const { isDemoAccount, sanitizeDemoUserDisplay } = require('../utils/demoScope');
 
 /**
  * Authentication Middleware:
@@ -93,10 +94,12 @@ async function authenticate(req, res, next) {
     }
 
     const canonicalRole = normalizeRole(appUser.role) || appUser.role;
-    req.user = {
+    const rawUserWithScope = {
       ...appUser,
       role: canonicalRole,
+      is_demo: isDemoAccount(appUser),
     };
+    req.user = sanitizeDemoUserDisplay(rawUserWithScope);
     req.authToken = token;
     return next();
   } catch (err) {

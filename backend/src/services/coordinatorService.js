@@ -3,6 +3,7 @@
 const db = require('../integrations/supabase/db');
 const { ROLES, normalizeRole } = require('../constants/roles');
 const { CATEGORIES, resolveCategoryId, resolveCategoryName } = require('../constants/categories');
+const { isDemoAccount, sanitizeDemoUserDisplay } = require('../utils/demoScope');
 
 const coordinatorService = {
   /**
@@ -40,30 +41,52 @@ const coordinatorService = {
    * Returns all 5 categories with their coordinator assignment status (Admin use).
    * Categories: Technical (1), Sports (2), Cultural (3), Academic (4), Other (5)
    */
-  async getAllAssignments() {
+  async getAllAssignments(actorUser = null) {
     const rawAssignments = await db.getCoordinatorCategories();
+    const filterByActorScope = Boolean(actorUser);
+    const actorIsDemo = actorUser ? isDemoAccount(actorUser) : false;
 
     // Map each standard category (1 through 5)
-    const result = Object.entries(CATEGORIES).map(([catIdStr, catName]) => {
+    const result = await Promise.all(Object.entries(CATEGORIES).map(async ([catIdStr, catName]) => {
       const catId = Number(catIdStr);
       const match = (rawAssignments || []).find(a => a.category_id === catId);
+      let matchCoord = match?.users || null;
+      if (filterByActorScope && match && !matchCoord && match.coordinator_id && db.getUserById) {
+        matchCoord = await db.getUserById(match.coordinator_id);
+      }
+      const assignedSameScope = !filterByActorScope || !match || (matchCoord ? isDemoAccount(matchCoord) === actorIsDemo : false);
+
+      if (!assignedSameScope) {
+        return {
+          category_id: catId,
+          category_name: catName,
+          assignment_id: null,
+          assigned_at: null,
+          assigned_by: null,
+          coordinator: null,
+          is_assigned: false,
+        };
+      }
+
+      const displayCoord = matchCoord ? sanitizeDemoUserDisplay(matchCoord) : null;
+
       return {
         category_id: catId,
         category_name: catName,
         assignment_id: match ? match.assignment_id : null,
         assigned_at: match ? match.assigned_at : null,
         assigned_by: match ? match.assigned_by : null,
-        coordinator: match && match.users ? {
-          user_id: match.users.user_id,
-          name: match.users.name,
-          email: match.users.email,
-          usn_or_emp_id: match.users.usn_or_emp_id,
-          role: match.users.role,
-          is_active: match.users.is_active,
+        coordinator: displayCoord ? {
+          user_id: displayCoord.user_id,
+          name: displayCoord.name,
+          email: displayCoord.email,
+          usn_or_emp_id: displayCoord.usn_or_emp_id,
+          role: displayCoord.role,
+          is_active: displayCoord.is_active,
         } : (match ? { user_id: match.coordinator_id } : null),
         is_assigned: Boolean(match),
       };
-    });
+    }));
 
     return result;
   },
@@ -71,16 +94,21 @@ const coordinatorService = {
   /**
    * Returns all active users eligible to be assigned as a coordinator.
    */
-  async getEligibleUsers() {
-    return await db.getEligibleCoordinators();
+  async getEligibleUsers(actorUser = null) {
+    const actorScope = actorUser ? isDemoAccount(actorUser) : undefined;
+    const list = await db.getEligibleCoordinators(actorScope);
+    if (!Array.isArray(list)) return [];
+    const expected = actorUser ? isDemoAccount(actorUser) : null;
+    const scoped = expected === null ? list : list.filter((u) => isDemoAccount(u) === expected);
+    return scoped.map((u) => sanitizeDemoUserDisplay(u));
   },
 
   /**
    * Assign or reassign a coordinator to a category (Admin only).
-   * Validates active status and role, updates category assignment immediately.
+   * Validates active status, environment scope, and role, updates category assignment immediately.
    * If a previous coordinator held this category, their access is removed immediately.
    */
-  async assignCategory(coordinatorId, categoryId, adminUserId) {
+  async assignCategory(coordinatorId, categoryId, adminUserId, actorUser = null) {
     const resolvedCatId = resolveCategoryId(categoryId);
     if (!resolvedCatId) {
       throw Object.assign(
@@ -100,6 +128,26 @@ const coordinatorService = {
         { statusCode: 400 }
       );
     }
+    if (actorUser && isDemoAccount(user) !== isDemoAccount(actorUser)) {
+      throw Object.assign(
+        new Error('Access denied: Cannot assign a coordinator across demo and real environments.'),
+        { statusCode: 403 }
+      );
+    }
+
+    if (actorUser && db.getCoordinatorCategories) {
+      const rawAssignments = await db.getCoordinatorCategories();
+      const existing = (rawAssignments || []).find((a) => Number(a.category_id) === Number(resolvedCatId));
+      if (existing) {
+        const occupant = existing.users || (existing.coordinator_id && db.getUserById ? await db.getUserById(existing.coordinator_id) : null);
+        if (!occupant || isDemoAccount(occupant) !== isDemoAccount(actorUser)) {
+          throw Object.assign(
+            new Error('Access denied: Category is currently assigned in another environment scope.'),
+            { statusCode: 403 }
+          );
+        }
+      }
+    }
 
     // Ensure user has Coordinator role (promote Faculty if applicable)
     const userRole = normalizeRole(user.role);
@@ -115,14 +163,16 @@ const coordinatorService = {
     // Persist assignment
     const assignment = await db.assignCoordinatorCategory(coordinatorId, resolvedCatId, adminUserId);
 
+    const displayUser = sanitizeDemoUserDisplay(user);
+
     return {
       ...assignment,
       category_name: resolveCategoryName(resolvedCatId),
       coordinator: {
-        user_id: user.user_id,
-        name: user.name,
-        email: user.email,
-        usn_or_emp_id: user.usn_or_emp_id,
+        user_id: displayUser.user_id,
+        name: displayUser.name,
+        email: displayUser.email,
+        usn_or_emp_id: displayUser.usn_or_emp_id,
       },
     };
   },
@@ -130,10 +180,23 @@ const coordinatorService = {
   /**
    * Remove the coordinator assignment for a given category (Admin only).
    */
-  async removeAssignment(categoryId) {
+  async removeAssignment(categoryId, actorUser = null) {
     const resolvedCatId = resolveCategoryId(categoryId);
     if (!resolvedCatId) {
       throw Object.assign(new Error(`Invalid category ID: ${categoryId}.`), { statusCode: 400 });
+    }
+    if (actorUser && db.getCoordinatorCategories) {
+      const rawAssignments = await db.getCoordinatorCategories();
+      const existing = (rawAssignments || []).find((a) => Number(a.category_id) === Number(resolvedCatId));
+      if (existing) {
+        const occupant = existing.users || (existing.coordinator_id && db.getUserById ? await db.getUserById(existing.coordinator_id) : null);
+        if (!occupant || isDemoAccount(occupant) !== isDemoAccount(actorUser)) {
+          throw Object.assign(
+            new Error('Access denied: Cannot remove a coordinator assignment across demo and real environments.'),
+            { statusCode: 403 }
+          );
+        }
+      }
     }
     return await db.removeCoordinatorCategory(resolvedCatId);
   },

@@ -11,6 +11,7 @@ function normalizeUser(u) {
   const resolvedDepartment = u.department || u.dept_name || null;
   return {
     ...u,
+    is_demo: typeof u.is_demo === 'boolean' ? u.is_demo : Boolean(u.is_demo),
     role: u.role ? String(u.role).toUpperCase() : 'STUDENT',
     department: resolvedDepartment,
     dept_name: u.dept_name || resolvedDepartment,

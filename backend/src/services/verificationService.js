@@ -6,6 +6,14 @@ const { ROLES, normalizeRole } = require('../constants/roles');
 const { STATUS } = require('../constants/status');
 const { resolveCategoryId, resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { validateVerificationDecision } = require('../validators/verificationValidator');
+const {
+  isDemoAccount,
+  buildUsersScopeMap,
+  resolveRecordDemoScope,
+  assertSameDemoScope,
+  stripDemoDisplayMarkers,
+  sanitizeDemoCodeDisplay,
+} = require('../utils/demoScope');
 
 const verificationService = {
   /**
@@ -45,7 +53,30 @@ const verificationService = {
       filters.category_id = categoryId;
     }
 
-    return await db.getAchievements(filters);
+    const rows = await db.getAchievements(filters);
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    let usersMap = new Map();
+    if (typeof db.getUsers === 'function') {
+      try {
+        usersMap = buildUsersScopeMap(await db.getUsers());
+      } catch {
+        // ignore
+      }
+    }
+    const actorIsDemo = isDemoAccount(user);
+    return rows
+      .filter((a) => resolveRecordDemoScope(a, usersMap) === actorIsDemo)
+      .map((a) =>
+        actorIsDemo
+          ? {
+              ...a,
+              ...(typeof a.title === 'string' ? { title: stripDemoDisplayMarkers(a.title) } : {}),
+              ...(typeof a.team_name === 'string' ? { team_name: stripDemoDisplayMarkers(a.team_name) } : {}),
+              ...(typeof a.student_name === 'string' ? { student_name: stripDemoDisplayMarkers(a.student_name) } : {}),
+              ...(typeof a.student_usn === 'string' ? { student_usn: sanitizeDemoCodeDisplay(a.student_usn) } : {}),
+            }
+          : a
+      );
   },
 
   /**
@@ -68,6 +99,25 @@ const verificationService = {
       throw Object.assign(new Error(errors.join(' ')), { statusCode: 400 });
     }
 
+    // Validate achievement existence & environment scope for Coordinators and Admins alike
+    const targetAchievement = await db.getAchievementById(achievementId);
+    if (!targetAchievement && reviewerRole === ROLES.COORDINATOR) {
+      throw Object.assign(new Error(`Achievement ${achievementId} not found.`), { statusCode: 404 });
+    }
+    if (targetAchievement) {
+      let ownerMap = null;
+      if (typeof targetAchievement.is_demo !== 'boolean' && targetAchievement.student_id && db.getUserById) {
+        const owner = await db.getUserById(targetAchievement.student_id);
+        if (owner) ownerMap = new Map([[Number(owner.user_id), owner]]);
+      }
+      assertSameDemoScope(
+        targetAchievement,
+        reviewerUser,
+        'Access denied: Cannot verify achievements from another environment.',
+        ownerMap
+      );
+    }
+
     // Coordinator: enforce multi-category assignment authorization
     if (reviewerRole === ROLES.COORDINATOR) {
       const assignedCatIds = await resolveCoordinatorCategoryIds(db, reviewerUser.user_id);
@@ -77,10 +127,7 @@ const verificationService = {
           { statusCode: 403 }
         );
       }
-      const achievement = await db.getAchievementById(achievementId);
-      if (!achievement) {
-        throw Object.assign(new Error(`Achievement ${achievementId} not found.`), { statusCode: 404 });
-      }
+      const achievement = targetAchievement;
       if (!assignedCatIds.includes(Number(achievement.category_id))) {
         throw Object.assign(
           new Error('Unauthorized: This achievement belongs to a category not assigned to you.'),
@@ -117,8 +164,8 @@ const verificationService = {
 
     const rpcParams = {
       p_achievement_id: Number(achievementId),
-      p_decision:        decision,
-      p_remarks:         remarks ? remarks.trim() : null,
+      p_decision: decision,
+      p_remarks: remarks ? remarks.trim() : null,
     };
     if (!authClient && reviewerUser?.user_id) {
       rpcParams.p_reviewer_user_id = Number(reviewerUser.user_id);
@@ -166,6 +213,12 @@ const verificationService = {
     }
 
     const userRole = normalizeRole(user?.role);
+    let historyOwnerMap = null;
+    if (typeof achievement.is_demo !== 'boolean' && achievement.student_id && db.getUserById) {
+      const ownerForScope = await db.getUserById(achievement.student_id);
+      if (ownerForScope) historyOwnerMap = new Map([[Number(ownerForScope.user_id), ownerForScope]]);
+    }
+    assertSameDemoScope(achievement, user, 'Access denied: Cannot view verification history from another environment.', historyOwnerMap);
 
     if (userRole === ROLES.STUDENT && achievement.student_id !== user.user_id) {
       let isTeamMember = false;

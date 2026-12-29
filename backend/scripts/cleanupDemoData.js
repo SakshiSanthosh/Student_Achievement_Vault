@@ -148,13 +148,17 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
   // Verify every candidate before planning/deleting so non-DEMO data can NEVER be touched
   const verifiedUsers = [];
   if (manifest.user_ids?.length) {
-    const res = assertNoSupabaseError(
-      await adminClient
+    let res = await adminClient
+      .from('users')
+      .select('user_id, auth_id, name, email, usn_or_emp_id, is_demo')
+      .in('user_id', manifest.user_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
         .from('users')
         .select('user_id, auth_id, name, email, usn_or_emp_id')
-        .in('user_id', manifest.user_ids),
-      'verifying demo users'
-    );
+        .in('user_id', manifest.user_ids);
+    }
+    assertNoSupabaseError(res, 'verifying demo users');
     for (const row of res.data || []) {
       assertSafeDemoCleanupCandidate('users', row);
       verifiedUsers.push(row);
@@ -163,13 +167,17 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
 
   const verifiedAchievements = [];
   if (manifest.achievement_ids?.length) {
-    const res = assertNoSupabaseError(
-      await adminClient
+    let res = await adminClient
+      .from('achievements')
+      .select('achievement_id, title, is_demo')
+      .in('achievement_id', manifest.achievement_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
         .from('achievements')
         .select('achievement_id, title')
-        .in('achievement_id', manifest.achievement_ids),
-      'verifying demo achievements'
-    );
+        .in('achievement_id', manifest.achievement_ids);
+    }
+    assertNoSupabaseError(res, 'verifying demo achievements');
     for (const row of res.data || []) {
       assertSafeDemoCleanupCandidate('achievements', row);
       verifiedAchievements.push(row);
@@ -178,10 +186,16 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
 
   const verifiedParticipations = [];
   if (manifest.participation_ids?.length) {
-    const res = await adminClient
+    let res = await adminClient
       .from('participations')
-      .select('participation_id, event_name')
+      .select('participation_id, event_name, is_demo')
       .in('participation_id', manifest.participation_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
+        .from('participations')
+        .select('participation_id, event_name')
+        .in('participation_id', manifest.participation_ids);
+    }
     if (res.error && !isMissingRelationError(res.error)) {
       assertNoSupabaseError(res, 'verifying demo participations');
     }
@@ -195,13 +209,17 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
 
   const verifiedTeams = [];
   if (manifest.team_ids?.length) {
-    const res = assertNoSupabaseError(
-      await adminClient
+    let res = await adminClient
+      .from('teams')
+      .select('team_id, team_name, is_demo')
+      .in('team_id', manifest.team_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
         .from('teams')
         .select('team_id, team_name')
-        .in('team_id', manifest.team_ids),
-      'verifying demo teams'
-    );
+        .in('team_id', manifest.team_ids);
+    }
+    assertNoSupabaseError(res, 'verifying demo teams');
     for (const row of res.data || []) {
       assertSafeDemoCleanupCandidate('teams', row);
       verifiedTeams.push(row);
@@ -210,13 +228,17 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
 
   const verifiedTemplates = [];
   if (manifest.poster_template_ids?.length) {
-    const res = assertNoSupabaseError(
-      await adminClient
+    let res = await adminClient
+      .from('poster_templates')
+      .select('template_id, template_name, layout_config, is_demo')
+      .in('template_id', manifest.poster_template_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
         .from('poster_templates')
-        .select('template_id, template_name')
-        .in('template_id', manifest.poster_template_ids),
-      'verifying demo poster_templates'
-    );
+        .select('template_id, template_name, layout_config')
+        .in('template_id', manifest.poster_template_ids);
+    }
+    assertNoSupabaseError(res, 'verifying demo poster_templates');
     for (const row of res.data || []) {
       assertSafeDemoCleanupCandidate('poster_templates', row);
       verifiedTemplates.push(row);
@@ -225,13 +247,17 @@ async function runCleanup({ execute = false, scanDemo = false, adminClient = sup
 
   const verifiedPosters = [];
   if (manifest.poster_ids?.length) {
-    const res = assertNoSupabaseError(
-      await adminClient
+    let res = await adminClient
+      .from('posters')
+      .select('poster_id, poster_file_id, edit_data, is_demo')
+      .in('poster_id', manifest.poster_ids);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await adminClient
         .from('posters')
         .select('poster_id, poster_file_id, edit_data')
-        .in('poster_id', manifest.poster_ids),
-      'verifying demo posters'
-    );
+        .in('poster_id', manifest.poster_ids);
+    }
+    assertNoSupabaseError(res, 'verifying demo posters');
     for (const row of res.data || []) {
       assertSafeDemoCleanupCandidate('posters', row);
       verifiedPosters.push(row);

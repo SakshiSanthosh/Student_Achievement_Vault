@@ -11,6 +11,8 @@ import {
   getAchievementYearOptions,
   getAchievementYearValue,
   matchesAchievementYear,
+  matchesDepartmentFilter,
+  buildDepartmentOptions,
 } from '../../utils/authSessionHelpers';
 import {
   Search,
@@ -53,8 +55,8 @@ export const AllRecordsPage = () => {
     try {
       const [achs, depts, cats] = await Promise.all([
         achievementService.getAchievements(),
-        userService.getDepartments(),
-        userService.getCategories(),
+        userService.getDepartments().catch(() => []),
+        userService.getCategories().catch(() => []),
       ]);
       setAchievements(Array.isArray(achs) ? achs : []);
       setDepartments(Array.isArray(depts) ? depts : []);
@@ -74,6 +76,11 @@ export const AllRecordsPage = () => {
     return () => window.removeEventListener('vault_storage_update', loadData);
   }, []);
 
+  const departmentOptions = useMemo(
+    () => buildDepartmentOptions(departments, achievements),
+    [departments, achievements]
+  );
+
   const availableYears = useMemo(() => getAchievementYearOptions(achievements), [achievements]);
 
   const filteredData = useMemo(() => {
@@ -86,7 +93,7 @@ export const AllRecordsPage = () => {
       const q = search.trim().toLowerCase();
       const matchSearch =
         !q ||
-        a.title.toLowerCase().includes(q) ||
+        (a.title && a.title.toLowerCase().includes(q)) ||
         (a.student_name && a.student_name.toLowerCase().includes(q)) ||
         (a.student_usn && a.student_usn.toLowerCase().includes(q)) ||
         (a.team_name && a.team_name.toLowerCase().includes(q)) ||
@@ -115,18 +122,19 @@ export const AllRecordsPage = () => {
         (a.student_usn && a.student_usn.toLowerCase().includes(qUsn));
 
       // Type filter
-      const matchType = typeFilter === 'All' || (a.type || 'Individual') === typeFilter;
+      const achType = a.type || (a.team_id || (Array.isArray(a.members) && a.members.length > 1) ? 'Team' : 'Individual');
+      const matchType = typeFilter === 'All' || String(achType).toLowerCase() === String(typeFilter).toLowerCase();
 
       // Other standard dropdowns
-      const matchStatus = statusFilter === 'All' || a.status === statusFilter;
-      const matchCategory = categoryFilter === 'All' || a.category === categoryFilter;
-      const matchLevel = levelFilter === 'All' || a.level === levelFilter;
-      const matchDept = deptFilter === 'All' || a.student_dept === deptFilter;
+      const matchStatus = statusFilter === 'All' || String(a.status || '').toLowerCase() === String(statusFilter).toLowerCase();
+      const matchCategory = categoryFilter === 'All' || String(a.category || '').toLowerCase() === String(categoryFilter).toLowerCase();
+      const matchLevel = levelFilter === 'All' || String(a.level || '').toLowerCase() === String(levelFilter).toLowerCase();
+      const matchDept = matchesDepartmentFilter(a, deptFilter, departmentOptions);
       const matchYear = matchesAchievementYear(a, yearFilter);
 
       return matchSearch && matchName && matchUsn && matchType && matchStatus && matchCategory && matchLevel && matchDept && matchYear;
     });
-  }, [achievements, search, nameFilter, usnFilter, typeFilter, statusFilter, categoryFilter, levelFilter, deptFilter, yearFilter]);
+  }, [achievements, search, nameFilter, usnFilter, typeFilter, statusFilter, categoryFilter, levelFilter, deptFilter, departmentOptions, yearFilter]);
 
   const hasActiveFilters = Boolean(
     search.trim() ||
@@ -239,6 +247,23 @@ export const AllRecordsPage = () => {
               <span className="text-[10px] text-slate-500 font-mono">{row.student_usn}</span>
             </div>
           </div>
+        );
+      },
+    },
+    {
+      header: 'Department',
+      key: 'student_dept',
+      sortable: true,
+      render: (row) => {
+        const isTeam = row.type === 'Team' || Boolean(row.team_id);
+        const memberDepts = isTeam && Array.isArray(row.members)
+          ? row.members.map(m => m.department || m.dept).filter(Boolean)
+          : [];
+        const uniqueDepts = Array.from(new Set([row.student_dept, ...memberDepts].filter(Boolean)));
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700">
+            {uniqueDepts.length > 0 ? uniqueDepts.join(', ') : '—'}
+          </span>
         );
       },
     },
@@ -457,8 +482,8 @@ export const AllRecordsPage = () => {
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-medium focus:outline-hidden"
           >
             <option value="All">All Departments</option>
-            {departments.map((d) => (
-              <option key={d.dept_id} value={d.dept_name}>{d.dept_name}</option>
+            {departmentOptions.map((d) => (
+              <option key={d.dept_id || d.dept_name} value={d.dept_name}>{d.dept_name}</option>
             ))}
           </select>
 

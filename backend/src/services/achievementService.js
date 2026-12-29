@@ -8,6 +8,15 @@ const { resolveCategoryId, resolveCategoryName, resolveCoordinatorCategoryIds } 
 const { normalizeLevel } = require('../constants/levels');
 const { EDITABLE_FIELDS, validateUpdateAchievement } = require('../validators/achievementValidator');
 const logger = require('../utils/logger');
+const {
+  isDemoAccount,
+  buildUsersScopeMap,
+  resolveRecordDemoScope,
+  assertSameDemoScope,
+  stripDemoDisplayMarkers,
+  sanitizeDemoCodeDisplay,
+  sanitizeDemoUserDisplay,
+} = require('../utils/demoScope');
 
 function assertOwnedStorageRef(fileRef, user, existingRef = null) {
   if (!fileRef || normalizeRole(user?.role) === ROLES.ADMIN) return;
@@ -69,16 +78,39 @@ function deriveAchievementYear(dateValue, explicitYear = undefined) {
   }
   if (!dateValue) return null;
   const str = String(dateValue).trim();
-  const leadingYearMatch = str.match(/^(\d{4})(?:-\d{2}-\d{2}|$)/);
-  const year = leadingYearMatch ? Number(leadingYearMatch[1]) : new Date(str).getUTCFullYear();
+  const leadingYearMatch = str.match(/^(\d{4})(?:-\d{2}-\d{2}|T|$)/);
+  if (leadingYearMatch) {
+    const yr = Number(leadingYearMatch[1]);
+    return yr >= 2000 && yr <= 2100 ? yr : null;
+  }
+  const ddmmyyyyMatch = str.match(/^\d{2}[\/-]\d{2}[\/-](\d{4})$/);
+  if (ddmmyyyyMatch) {
+    const yr = Number(ddmmyyyyMatch[1]);
+    return yr >= 2000 && yr <= 2100 ? yr : null;
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const year = parsed.getUTCFullYear();
   return Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : null;
+}
+
+function resolveEffectiveAchievementYear(ach) {
+  if (!ach || typeof ach !== 'object') return null;
+  const raw = ach.achievement_year;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !/^(unknown|null)$/i.test(String(raw).trim())) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) {
+      return parsed;
+    }
+  }
+  return deriveAchievementYear(ach.achievement_date);
 }
 
 function matchesAchievementYearFilter(ach, rawYearFilter) {
   if (rawYearFilter === undefined || rawYearFilter === null) return true;
   const text = String(rawYearFilter).trim();
   if (!text || /^all$/i.test(text)) return true;
-  const yr = ach?.achievement_year;
+  const yr = resolveEffectiveAchievementYear(ach);
   if (/^(unknown|null)$/i.test(text)) {
     return yr === null || yr === undefined || yr === '';
   }
@@ -86,6 +118,10 @@ function matchesAchievementYearFilter(ach, rawYearFilter) {
     return Number(yr) === Number(text);
   }
   return true;
+}
+
+function normalizeDeptKey(value) {
+  return String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 function formatTeamMemberForViewer(member, userRole) {
@@ -128,6 +164,7 @@ const achievementService = {
   async getAchievements(filters = {}, user) {
     const queryFilters = { ...filters };
     const userRole = normalizeRole(user?.role);
+    const requestedCategoryId = resolveCategoryId(filters.category_id ?? filters.category);
 
     // Role-based visibility enforcement (strip untrusted query overrides per role)
     if (userRole === ROLES.FACULTY) {
@@ -140,8 +177,12 @@ const achievementService = {
       delete queryFilters.category_id;
       queryFilters.student_id = user.user_id;
     } else if (userRole === ROLES.COORDINATOR) {
-      delete queryFilters.dept_id;
       delete queryFilters.student_id;
+      if (filters.dept_id && Number.isFinite(Number(filters.dept_id))) {
+        queryFilters.dept_id = Number(filters.dept_id);
+      } else {
+        delete queryFilters.dept_id;
+      }
       const assignedCatIds = await resolveCoordinatorCategoryIds(db, user.user_id);
       if (assignedCatIds.length === 0) {
         if (db.getCoordinatorCategory || db.getCoordinatorCategoriesForUser) {
@@ -149,8 +190,8 @@ const achievementService = {
         }
       } else if (assignedCatIds.length === 1) {
         queryFilters.category_id = assignedCatIds[0];
-      } else if (filters.category_id && assignedCatIds.includes(Number(filters.category_id))) {
-        queryFilters.category_id = Number(filters.category_id);
+      } else if (requestedCategoryId && assignedCatIds.includes(Number(requestedCategoryId))) {
+        queryFilters.category_id = Number(requestedCategoryId);
       } else {
         delete queryFilters.category_id;
         queryFilters.category_ids = assignedCatIds;
@@ -169,28 +210,99 @@ const achievementService = {
         new Error('Access denied: Unrecognized or unauthorized role.'),
         { statusCode: 403 }
       );
+    } else {
+      if (filters.dept_id) queryFilters.dept_id = Number(filters.dept_id);
+      if (filters.category_id) queryFilters.category_id = Number(filters.category_id);
     }
 
-    const requestedYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
-    if (requestedYear !== undefined && requestedYear !== null && String(requestedYear).trim() !== '') {
-      queryFilters.achievement_year = String(requestedYear).trim();
+    if (requestedCategoryId && userRole !== ROLES.COORDINATOR && !queryFilters.category_id) {
+      queryFilters.category_id = requestedCategoryId;
     }
+
+    const rawYear = filters.achievement_year !== undefined ? filters.achievement_year : filters.year;
+    const requestedYear =
+      rawYear !== undefined && rawYear !== null && String(rawYear).trim() !== '' && String(rawYear).trim().toLowerCase() !== 'all'
+        ? String(rawYear).trim()
+        : null;
+    // Filter year after resolving effective year (DB achievement_year with valid achievement_date fallback)
+    delete queryFilters.achievement_year;
+    delete queryFilters.year;
+    delete queryFilters.department;
 
     const list = await db.getAchievements(queryFilters);
+    let usersScopeMap = new Map();
+    if (typeof db.getUsers === 'function') {
+      try {
+        usersScopeMap = buildUsersScopeMap(await db.getUsers());
+      } catch {
+        // Leave map empty
+      }
+    }
+
     const enriched = this.enrichAchievements(list, user);
     const hydrated = await this._attachStudentAndTeamMetadata(enriched, user);
 
-    let scoped = hydrated;
+    const actorIsDemo = isDemoAccount(user);
+    let scoped = hydrated.filter((ach) => resolveRecordDemoScope(ach, usersScopeMap) === actorIsDemo);
+
     if (userRole === ROLES.HOD) {
       const targetDeptId = Number(user.dept_id);
-      scoped = hydrated.filter((ach) => {
+      scoped = scoped.filter((ach) => {
         const ownerDeptId = ach.student_dept_id ?? ach.dept_id;
         return ownerDeptId != null && Number(ownerDeptId) === targetDeptId;
       });
+    } else if ((userRole === ROLES.ADMIN || userRole === ROLES.COORDINATOR) && (filters.dept_id || (filters.department && String(filters.department).toLowerCase() !== 'all'))) {
+      const targetDeptId = filters.dept_id && Number.isFinite(Number(filters.dept_id)) ? Number(filters.dept_id) : null;
+      const targetDeptKey = filters.department && String(filters.department).toLowerCase() !== 'all'
+        ? normalizeDeptKey(filters.department)
+        : '';
+      scoped = scoped.filter((ach) => {
+        const ownerDeptId = ach.student_dept_id ?? ach.dept_id ?? usersScopeMap.get(Number(ach.student_id))?.dept_id;
+        if (targetDeptId !== null && ownerDeptId != null && Number(ownerDeptId) === targetDeptId) {
+          return true;
+        }
+        if (targetDeptKey && normalizeDeptKey(ach.student_dept || ach.department) === targetDeptKey) {
+          return true;
+        }
+        return false;
+      });
     }
 
-    if (queryFilters.achievement_year) {
-      return scoped.filter((ach) => matchesAchievementYearFilter(ach, queryFilters.achievement_year));
+    if (requestedCategoryId) {
+      scoped = scoped.filter((ach) => Number(ach.category_id ?? resolveCategoryId(ach.category)) === Number(requestedCategoryId));
+    }
+
+    if (filters.level && String(filters.level).trim() !== '' && String(filters.level).toLowerCase() !== 'all') {
+      const targetLevel = normalizeLevel(filters.level) || String(filters.level).trim();
+      scoped = scoped.filter((ach) => String(ach.level || '').toLowerCase() === targetLevel.toLowerCase());
+    }
+
+    if (filters.status && String(filters.status).trim() !== '' && String(filters.status).toLowerCase() !== 'all') {
+      scoped = scoped.filter((ach) => String(ach.status || '').toLowerCase() === String(filters.status).trim().toLowerCase());
+    }
+
+    if (filters.type && String(filters.type).trim() !== '' && String(filters.type).toLowerCase() !== 'all') {
+      const targetType = String(filters.type).trim().toLowerCase();
+      scoped = scoped.filter((ach) => String(ach.type || (ach.team_id ? 'Team' : 'Individual')).toLowerCase() === targetType);
+    }
+
+    if (filters.search && String(filters.search).trim() !== '') {
+      const kw = String(filters.search).trim().toLowerCase();
+      scoped = scoped.filter((ach) =>
+        (ach.title && ach.title.toLowerCase().includes(kw)) ||
+        (ach.student_name && ach.student_name.toLowerCase().includes(kw)) ||
+        (ach.student_usn && ach.student_usn.toLowerCase().includes(kw)) ||
+        (ach.team_name && ach.team_name.toLowerCase().includes(kw)) ||
+        (ach.description && ach.description.toLowerCase().includes(kw)) ||
+        (Array.isArray(ach.members) && ach.members.some((m) =>
+          (m.name && m.name.toLowerCase().includes(kw)) ||
+          (m.usn_or_emp_id && m.usn_or_emp_id.toLowerCase().includes(kw))
+        ))
+      );
+    }
+
+    if (requestedYear) {
+      return scoped.filter((ach) => matchesAchievementYearFilter(ach, requestedYear));
     }
 
     return scoped;
@@ -224,28 +336,41 @@ const achievementService = {
     const result = [];
     for (const ach of list) {
       const owner = usersMap.get(ach.student_id);
-      const deptName = owner?.dept_id ? (deptsMap.get(owner.dept_id) || '') : '';
+      const recordIsDemo = resolveRecordDemoScope(ach, usersMap) || isDemoAccount(owner);
+      const cleanOwner = owner ? sanitizeDemoUserDisplay(owner) : null;
+      const deptName = cleanOwner?.dept_id ? (deptsMap.get(cleanOwner.dept_id) || '') : '';
       let members = ach.members;
 
       if (!Array.isArray(members) && ach.team_id && db.getTeamMembers) {
         try {
           const teamRows = await db.getTeamMembers(ach.team_id);
           if (Array.isArray(teamRows) && teamRows.length > 0) {
-            members = teamRows.map(m => formatTeamMemberForViewer({
-              user_id: m.student_id,
-              name: m.users?.name || usersMap.get(m.student_id)?.name || '',
-              usn: m.users?.usn_or_emp_id || usersMap.get(m.student_id)?.usn_or_emp_id || '',
-              email: m.users?.email || usersMap.get(m.student_id)?.email || '',
-              department: m.users?.dept_id ? (deptsMap.get(m.users.dept_id) || '') : '',
-              photo_url: toFileUrl(m.users?.photo_file_id || usersMap.get(m.student_id)?.photo_file_id),
-              is_lead: m.student_id === ach.student_id,
-            }, viewerRole));
+            members = teamRows.map(m => {
+              const rawUser = m.users || usersMap.get(m.student_id);
+              const displayUser = rawUser && (recordIsDemo || isDemoAccount(rawUser))
+                ? sanitizeDemoUserDisplay({ ...rawUser, is_demo: true })
+                : rawUser;
+              return formatTeamMemberForViewer({
+                user_id: m.student_id,
+                name: displayUser?.name || '',
+                usn: displayUser?.usn_or_emp_id || '',
+                email: displayUser?.email || '',
+                department: displayUser?.dept_id ? (deptsMap.get(displayUser.dept_id) || '') : '',
+                photo_url: toFileUrl(displayUser?.photo_file_id),
+                is_lead: m.student_id === ach.student_id,
+              }, viewerRole);
+            });
           }
         } catch (e) {
           // ignore
         }
       } else if (Array.isArray(members)) {
-        members = members.map((m) => formatTeamMemberForViewer({ ...m }, viewerRole));
+        members = members.map((m) => {
+          const formatted = formatTeamMemberForViewer({ ...m }, viewerRole);
+          return (recordIsDemo || isDemoAccount(formatted))
+            ? sanitizeDemoUserDisplay({ ...formatted, is_demo: true })
+            : formatted;
+        });
       }
 
       const allowProofFiles = canAccessAchievementCertificate(ach, user);
@@ -266,11 +391,19 @@ const achievementService = {
         }
       }
 
+      const rawStudentName = cleanOwner?.name || ach.student_name || '';
+      const rawStudentUsn = cleanOwner?.usn_or_emp_id || ach.student_usn || '';
+
       result.push({
         ...ach,
-        student_name: ach.student_name || owner?.name || '',
-        student_usn: ach.student_usn || owner?.usn_or_emp_id || '',
-        student_dept_id: owner?.dept_id ?? ach.student_dept_id ?? ach.dept_id ?? null,
+        achievement_year: resolveEffectiveAchievementYear(ach),
+        ...(recordIsDemo ? {
+          title: stripDemoDisplayMarkers(ach.title),
+          ...(ach.team_name ? { team_name: stripDemoDisplayMarkers(ach.team_name) } : {}),
+        } : {}),
+        student_name: recordIsDemo ? stripDemoDisplayMarkers(rawStudentName) : rawStudentName,
+        student_usn: recordIsDemo ? sanitizeDemoCodeDisplay(rawStudentUsn) : rawStudentUsn,
+        student_dept_id: cleanOwner?.dept_id ?? ach.student_dept_id ?? ach.dept_id ?? null,
         student_dept: ach.student_dept || deptName,
         student_photo: ach.student_photo || resolvedOwnerPhoto,
         certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
@@ -299,8 +432,14 @@ const achievementService = {
       const allowProofFiles = canAccessAchievementCertificate(ach, user);
       const certUrl = allowProofFiles ? (ach.certificate_url || toFileUrl(ach.certificate_file_id)) : null;
       const stageUrl = allowProofFiles ? (ach.event_photo_url || toFileUrl(ach.stage_photo_file_id)) : null;
+      const isDemo = Boolean(ach?.is_demo) || isDemoAccount(user);
       return {
         ...ach,
+        achievement_year: resolveEffectiveAchievementYear(ach),
+        ...(isDemo ? {
+          title: stripDemoDisplayMarkers(ach.title),
+          ...(ach.team_name ? { team_name: stripDemoDisplayMarkers(ach.team_name) } : {}),
+        } : {}),
         category: ach.category || resolveCategoryName(ach.category_id),
         type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
         certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
@@ -340,6 +479,15 @@ const achievementService = {
     }
 
     const userRole = normalizeRole(user?.role);
+
+    if (typeof ach.is_demo === 'boolean') {
+      assertSameDemoScope(ach, user, 'Access denied: Cross-environment achievement access is prohibited.');
+    } else if (ach.student_id && db.getUserById) {
+      const ownerForScope = await db.getUserById(ach.student_id);
+      if (ownerForScope) {
+        assertSameDemoScope(ach, user, 'Access denied: Cross-environment achievement access is prohibited.', new Map([[Number(ownerForScope.user_id), ownerForScope]]));
+      }
+    }
 
     if (userRole === ROLES.FACULTY) {
       throw Object.assign(
@@ -414,6 +562,7 @@ const achievementService = {
 
     return {
       ...ach,
+      achievement_year: resolveEffectiveAchievementYear(ach),
       category: ach.category || resolveCategoryName(ach.category_id),
       type: ach.type || (ach.team_id ? 'Team' : 'Individual'),
       certificate_file_id: allowProofFiles ? ach.certificate_file_id : null,
@@ -539,6 +688,7 @@ const achievementService = {
       status:              STATUS.PENDING,
       submitted_at:        new Date().toISOString(),
       data_source:         teamId ? 'TEAM_PORTAL' : 'STUDENT_PORTAL',
+      ...(isDemoAccount(user) ? { is_demo: true } : {}),
     };
 
     return await db.createAchievement(newRecord);
@@ -560,6 +710,12 @@ const achievementService = {
         { statusCode: 403 }
       );
     }
+    let ownerScopeMap = null;
+    if (typeof existing.is_demo !== 'boolean' && existing.student_id && db.getUserById) {
+      const ownerForScope = await db.getUserById(existing.student_id);
+      if (ownerForScope) ownerScopeMap = new Map([[Number(ownerForScope.user_id), ownerForScope]]);
+    }
+    assertSameDemoScope(existing, user, 'Access denied: Cannot modify achievements from another environment.', ownerScopeMap);
     if (userRole === ROLES.STUDENT && existing.student_id !== user.user_id) {
       throw Object.assign(
         new Error('Unauthorized: You can only modify your own achievements.'),
@@ -653,6 +809,12 @@ const achievementService = {
         { statusCode: 403 }
       );
     }
+    let resubmitOwnerMap = null;
+    if (typeof existing.is_demo !== 'boolean' && existing.student_id && db.getUserById) {
+      const ownerForScope = await db.getUserById(existing.student_id);
+      if (ownerForScope) resubmitOwnerMap = new Map([[Number(ownerForScope.user_id), ownerForScope]]);
+    }
+    assertSameDemoScope(existing, user, 'Access denied: Cannot resubmit achievements from another environment.', resubmitOwnerMap);
     if (existing.student_id !== user.user_id && userRole !== ROLES.ADMIN) {
       throw Object.assign(
         new Error('Unauthorized: You can only resubmit your own achievements.'),
@@ -747,6 +909,7 @@ const achievementService = {
       extraction_confidence:  null,
       name_match:             false,
       data_source:            resolvedDataSource,
+      ...(isDemoAccount(user) ? { is_demo: true } : {}),
       status:                 STATUS.PENDING,
       submitted_at:           new Date().toISOString(),
       // DB v3.2 resubmission tracking
@@ -772,5 +935,8 @@ const achievementService = {
     return await db.createAchievement(newRecord);
   },
 };
+
+achievementService.resolveEffectiveAchievementYear = resolveEffectiveAchievementYear;
+achievementService.matchesAchievementYearFilter = matchesAchievementYearFilter;
 
 module.exports = achievementService;

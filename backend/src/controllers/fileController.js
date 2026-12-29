@@ -9,6 +9,7 @@ const { STATUS } = require('../constants/status');
 const { resolveCoordinatorCategoryIds } = require('../constants/categories');
 const { successResponse, errorResponse } = require('../utils/response');
 const logger = require('../utils/logger');
+const { isDemoAccount, buildUsersScopeMap, resolveRecordDemoScope, assertSameDemoScope } = require('../utils/demoScope');
 
 async function assertCanBindAchievement(achievementId, user) {
   if (!achievementId || !user?.role) return;
@@ -45,14 +46,23 @@ async function assertCanAccessFile(fileId, user) {
   }
 
   if (parsed && parsed.bucket === storageService.BUCKETS.POSTERS) {
-    if (userRole === ROLES.ADMIN) {
-      return;
-    }
     const candidates = [fileId, `sb:${parsed.bucket}/${parsed.path}`];
     const posters = db.getPosters ? await db.getPosters({}) : [];
     const matchingPosters = Array.isArray(posters)
       ? posters.filter((p) => candidates.includes(p.poster_file_id))
       : [];
+
+    if (userRole === ROLES.ADMIN) {
+      for (const poster of matchingPosters) {
+        if (!(await posterService.canUserAccessPoster(poster, user))) {
+          throw Object.assign(
+            new Error('Access denied: You are not authorized to view this poster file across environments.'),
+            { statusCode: 403 }
+          );
+        }
+      }
+      return;
+    }
 
     if (matchingPosters.length === 0) {
       throw Object.assign(
@@ -73,10 +83,6 @@ async function assertCanAccessFile(fileId, user) {
     );
   }
 
-  if (userRole === ROLES.ADMIN) {
-    return;
-  }
-
   const candidates = [fileId];
   if (parsed) {
     candidates.push(`sb:${parsed.bucket}/${parsed.path}`);
@@ -94,6 +100,28 @@ async function assertCanAccessFile(fileId, user) {
     } catch (e) {
       logger.warn('Failed achievement lookup during file authorization check:', e.message);
     }
+  }
+
+  if (userRole === ROLES.ADMIN) {
+    if (matchingAchievements.length > 0) {
+      let usersMap = new Map();
+      if (db.getUsers) {
+        try {
+          usersMap = buildUsersScopeMap(await db.getUsers({}));
+        } catch {
+          // ignore
+        }
+      }
+      const actorIsDemo = isDemoAccount(user);
+      const allSameScope = matchingAchievements.every((a) => resolveRecordDemoScope(a, usersMap) === actorIsDemo);
+      if (!allSameScope) {
+        throw Object.assign(
+          new Error('Access denied: Cross-environment certificate access is prohibited.'),
+          { statusCode: 403 }
+        );
+      }
+    }
+    return;
   }
 
   if (userRole === ROLES.COORDINATOR) {
